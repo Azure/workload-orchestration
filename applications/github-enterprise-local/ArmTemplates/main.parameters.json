@@ -49,6 +49,39 @@
     },
     "LicenseBase64": {
       "value": ""
+    },
+    "DomainController": {
+      "value": ""
+    },
+    "LdapBaseDomainName": {
+      "value": ""
+    },
+    "GHESAdminUsername": {
+      "value": ""
+    },
+    "GHESAdminPassword": {
+      "value": ""
+    },
+    "LdapUserGroups": {
+      "value": ""
+    },
+    "LdapAdminGroup": {
+      "value": ""
+    },
+    "LdapMethod": {
+      "value": "SSL"
+    },
+    "TlsCertificateBase64": {
+      "value": ""
+    },
+    "TlsPrivateKeyBase64": {
+      "value": ""
+    },
+    "TlsCaBase64": {
+      "value": ""
+    },
+    "SshPublicKey": {
+      "value": ""
     }
   }
 }

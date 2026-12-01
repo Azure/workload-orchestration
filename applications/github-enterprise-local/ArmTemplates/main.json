@@ -104,15 +104,13 @@
       "type": "securestring",
       "metadata": {
         "description": "GitHub Management Console password."
-      },
-      "minLength": 1
+      }
     },
     "LicenseBase64": {
       "type": "securestring",
       "metadata": {
         "description": "Base64-encoded GHES .ghl license file."
-      },
-      "minLength": 1
+      }
     },
     "existingContextId": {
       "type": "string",
@@ -255,7 +253,7 @@
         },
         "ApplyTimeoutMinutes": {
           "type": "int",
-          "defaultValue": 120
+          "defaultValue": 180
         },
         "ReadyTimeoutMinutes": {
           "type": "int",
@@ -281,8 +279,7 @@
           "defaultValue": "[[utcNow()]"
         },
         "ManagementConsolePasswordSecretName": {
-          "type": "string",
-          "minLength": 1
+          "type": "string"
         },
         "LdapHost": {
           "type": "string",
@@ -340,27 +337,15 @@
         },
         "InstallTlsCa": {
           "type": "bool",
-          "defaultValue": false,
-          "allowedValues": [
-            true,
-            false
-          ]
+          "defaultValue": false
         },
         "Verify": {
           "type": "bool",
-          "defaultValue": true,
-          "allowedValues": [
-            true,
-            false
-          ]
+          "defaultValue": true
         },
         "VerifyStrict": {
           "type": "bool",
-          "defaultValue": false,
-          "allowedValues": [
-            true,
-            false
-          ]
+          "defaultValue": false
         },
         "ConfigureLdap": {
           "type": "bool",
@@ -650,7 +635,7 @@
     "SignupEnabled": false,
     "PublicPages": false,
     "ManagePort": 8443,
-    "ApplyTimeoutMinutes": 120,
+    "ApplyTimeoutMinutes": 180,
     "ReadyTimeoutMinutes": 30,
     "SkipApply": false,
     "LdapAdminGroup": "",

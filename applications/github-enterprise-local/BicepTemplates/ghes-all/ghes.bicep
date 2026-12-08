@@ -1,6 +1,4 @@
-// ghes.bicep
-// Template spec that deploys a GitHub Enterprise Server (GHES) instance on Azure Local in one
-// deployment: gallery image, logical network, VM, Key Vault and post-config Run Command. See README.md for details.
+// Stage 1 template spec: gallery image, logical network, disks, Arc identity and VM.
 
 // ===================== Cluster / auto-resolution =====================
 // The single value that unlocks agentless auto-resolution of networking/infra from the
@@ -70,98 +68,32 @@ param VmNamePrefix string = 'ghes'
 @description('Administrator username for the VM.')
 param AdminUsername string
 
-@description('Administrator password for the VM.')
-@secure()
-param AdminPassword string
+@description('Resource ID of the existing Key Vault containing the VM administrator password.')
+param KeyVaultId string
+
+@description('Name of the VM administrator password secret, not the password value.')
+#disable-next-line secure-secrets-in-params
+param AdminPasswordKeyName string
 
 @description('Number of virtual processors to assign to the VM.')
+@allowed([
+  4
+  8
+  16
+  32
+])
 param CPU int = 16
 
 @description('Memory to assign to the VM, in MB.')
+@minValue(32768)
+@maxValue(131072)
 param Memory int = 32768
 
-@description('Number of data disks to create and attach.')
-@minValue(0)
-param NumberDataDisks int = 1
+var NumberDataDisks = 1
 
 @description('Size of each data disk in GB.')
+@minValue(500)
 param DiskSizeGB int = 500
-
-// ===================== Key Vault (create-kv) =====================
-@description('Key Vault name (3-24 chars, globally unique, alphanumeric and dashes).')
-@minLength(3)
-@maxLength(24)
-param KeyVaultName string
-
-@description('Entra tenant ID that owns the vault. Defaults to the deployment tenant.')
-param TenantId string = subscription().tenantId
-
-@description('Key Vault SKU.')
-@allowed([
-  'standard'
-  'premium'
-])
-param KeyVaultSkuName string = 'standard'
-
-@description('Use Azure RBAC for data-plane authorization (recommended) instead of access policies.')
-param EnableRbacAuthorization bool = true
-
-@description('Soft-delete retention in days.')
-@minValue(7)
-@maxValue(90)
-param SoftDeleteRetentionInDays int = 7
-
-@description('OPTIONAL: GHES management-console password to seed. Blank => not seeded here.')
-@secure()
-param ManagementConsolePassword string = ''
-
-@description('Secret name for the management-console password.')
-param ManagementConsolePasswordSecretName string = 'ghes-mgmt-console-password'
-
-@description('Secret name for the admin password.')
-param AdminPasswordSecretName string = 'ghes-admin-password'
-
-// ===================== Post-Config (create-postconfig) =====================
-@description('OVERRIDE: full GHES hostname (FQDN). Blank => <GithubHostLabel>.<domainFqdn-from-deploymentSettings>.')
-param GithubHostName string = ''
-
-@description('Hostname label prepended to the domain FQDN when GithubHostName is blank.')
-param GithubHostLabel string = 'githubenterpriselocal'
-
-@description('Base64 of the GHES .ghl license file.')
-@secure()
-param LicenseBase64 string
-
-@description('Enable subdomain isolation.')
-param SubdomainIsolation bool = true
-
-@description('Allow built-in signups (kept off for AD/LDAP-backed instances).')
-param SignupEnabled bool = false
-
-@description('Enable public GitHub Pages.')
-param PublicPages bool = false
-
-@description('Manage API port on the appliance.')
-param ManagePort int = 8443
-
-@description('Cap (minutes) on the on-box ghe-config-apply.')
-@minValue(10)
-@maxValue(1440)
-param ApplyTimeoutMinutes int = 120
-
-@description('Minutes to wait for the Manage API + init-triggered apply to settle before staging settings.')
-@minValue(5)
-@maxValue(240)
-param ReadyTimeoutMinutes int = 30
-
-@description('Stage settings only; skip ghe-config-apply (useful for a dry run).')
-param SkipApply bool = false
-
-@description('Run the config-apply asynchronously (deployment returns immediately). Default false so the deployment waits for completion.')
-param AsyncExecution bool = false
-
-@description('Name of the Run Command resource created on the appliance.')
-param RunCommandName string = 'ghes-postconfig'
 
 // ============================================================
 // Agentless auto-resolution from the cluster deploymentSettings
@@ -191,17 +123,23 @@ var maskToPrefix = {
 var effectiveGateway = empty(DefaultGateway) ? infra.gateway : DefaultGateway
 var gwOctets = split(effectiveGateway, '.')
 var prefixLen = int(maskToPrefix[?infra.subnetMask] ?? 0)
-var derivedNetwork = prefixLen == 24 ? '${gwOctets[0]}.${gwOctets[1]}.${gwOctets[2]}.0' : (prefixLen == 16 ? '${gwOctets[0]}.${gwOctets[1]}.0.0' : (prefixLen == 8 ? '${gwOctets[0]}.0.0.0' : ''))
+var derivedNetwork = prefixLen == 24
+  ? '${gwOctets[0]}.${gwOctets[1]}.${gwOctets[2]}.0'
+  : (prefixLen == 16 ? '${gwOctets[0]}.${gwOctets[1]}.0.0' : (prefixLen == 8 ? '${gwOctets[0]}.0.0.0' : ''))
 var derivedCidr = empty(derivedNetwork) ? '' : '${derivedNetwork}/${prefixLen}'
 
 var effectiveAddressPrefix = !empty(AddressPrefix) ? AddressPrefix : derivedCidr
 var effectiveDnsServers = empty(DnsServers) ? infra.dnsServers : DnsServers
-var effectiveVmSwitchName = !empty(VmSwitchName) ? VmSwitchName : 'ConvergedSwitch(${toLower(dd.hostNetwork.intents[0].name)})'
+var effectiveVmSwitchName = !empty(VmSwitchName)
+  ? VmSwitchName
+  : 'ConvergedSwitch(${toLower(dd.hostNetwork.intents[0].name)})'
 var effectiveDomainFqdn = dd.domainFqdn
 var effectiveVmName = empty(VmName) ? '${VmNamePrefix}-1' : VmName
-var effectiveGithubHostName = !empty(GithubHostName) ? GithubHostName : '${GithubHostLabel}.${effectiveDomainFqdn}'
-var effectiveImageId = CreateImage ? galleryImage.id : (empty(ExistingImageResourceId) ? resourceId('Microsoft.AzureStackHCI/galleryImages', ImageName) : ExistingImageResourceId)
-
+var effectiveImageId = CreateImage
+  ? galleryImage.id
+  : (empty(ExistingImageResourceId)
+      ? resourceId('Microsoft.AzureStackHCI/galleryImages', ImageName)
+      : ExistingImageResourceId)
 
 // ============================================================
 // 1) Gallery image
@@ -321,156 +259,29 @@ resource networkInterface 'Microsoft.AzureStackHCI/networkInterfaces@2025-04-01-
   }
 }
 
-resource virtualMachineInstance 'Microsoft.AzureStackHCI/virtualMachineInstances@2025-04-01-preview' = {
-  name: 'default'
-  scope: arcMachine
-  extendedLocation: {
-    type: 'CustomLocation'
-    name: effectiveCustomLocationId
-  }
-  properties: {
-    osProfile: {
-      adminUsername: AdminUsername
-      adminPassword: AdminPassword
-      computerName: effectiveVmName
-      linuxConfiguration: {
-        provisionVMAgent: true
-        provisionVMConfigAgent: true
-      }
-    }
-    hardwareProfile: {
-      vmSize: 'Default'
-      processors: CPU
-      memoryMB: Memory
-    }
-    securityProfile: {
-      uefiSettings: {
-        secureBootEnabled: false
-      }
-    }
-    storageProfile: {
-      imageReference: {
-        id: effectiveImageId
-      }
-      vmConfigStoragePathId: StoragePathId
-      dataDisks: [
-        for i in range(0, NumberDataDisks): {
-          id: dataDisks[i].id
-        }
-      ]
-    }
-    networkProfile: {
-      networkInterfaces: [
-        {
-          id: networkInterface.id
-        }
-      ]
-    }
-    httpProxyConfig: {}
-  }
+var keyVaultIdSegments = split(KeyVaultId, '/')
+resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
+  scope: resourceGroup(keyVaultIdSegments[2], keyVaultIdSegments[4])
+  name: keyVaultIdSegments[8]
 }
 
-// ============================================================
-// 4) Key Vault (+ optional secrets)
-// ============================================================
-resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
-  name: KeyVaultName
-  location: Location
-  properties: {
-    tenantId: TenantId
-    sku: {
-      family: 'A'
-      name: KeyVaultSkuName
-    }
-    enableRbacAuthorization: EnableRbacAuthorization
-    enabledForTemplateDeployment: true
-    enableSoftDelete: true
-    softDeleteRetentionInDays: SoftDeleteRetentionInDays
-    publicNetworkAccess: 'Enabled'
+module virtualMachineInstance './vm.bicep' = {
+  name: 'ghes-vm'
+  params: {
+    VmName: effectiveVmName
+    CustomLocationId: effectiveCustomLocationId
+    ImageId: effectiveImageId
+    StoragePathId: StoragePathId
+    AdminUsername: AdminUsername
+    AdminPassword: keyVault.getSecret(AdminPasswordKeyName)
+    CPU: CPU
+    Memory: Memory
   }
-}
-
-resource mgmtSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(ManagementConsolePassword)) {
-  parent: keyVault
-  name: ManagementConsolePasswordSecretName
-  properties: {
-    value: ManagementConsolePassword
-    contentType: 'GHES management-console password'
-  }
-}
-
-resource adminSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(AdminPassword)) {
-  parent: keyVault
-  name: AdminPasswordSecretName
-  properties: {
-    value: AdminPassword
-    contentType: 'GHES admin password'
-  }
-}
-
-// ============================================================
-// 5) Post-config Run Command (runs after the VM instance exists)
-// ============================================================
-#disable-next-line BCP081 // runCommands type has no local Bicep types yet; deploy-safe (validated against the live provider API versions)
-resource postConfig 'Microsoft.HybridCompute/machines/runCommands@2024-07-10' = {
-  parent: arcMachine
-  name: RunCommandName
-  location: Location
   dependsOn: [
-    virtualMachineInstance
+    arcMachine
+    dataDisks
+    networkInterface
   ]
-  properties: {
-    asyncExecution: AsyncExecution
-    // Overall script timeout: ready-wait + apply + headroom for init/settings.
-    timeoutInSeconds: (ReadyTimeoutMinutes + ApplyTimeoutMinutes + 30) * 60
-    source: {
-      script: loadTextContent('./post-config.sh')
-    }
-    parameters: [
-      {
-        name: 'GHES_HOSTNAME'
-        value: effectiveGithubHostName
-      }
-      {
-        name: 'GHES_SUBDOMAIN_ISOLATION'
-        value: string(SubdomainIsolation)
-      }
-      {
-        name: 'GHES_SIGNUP_ENABLED'
-        value: string(SignupEnabled)
-      }
-      {
-        name: 'GHES_PUBLIC_PAGES'
-        value: string(PublicPages)
-      }
-      {
-        name: 'GHES_MANAGE_PORT'
-        value: string(ManagePort)
-      }
-      {
-        name: 'GHES_APPLY_TIMEOUT_MIN'
-        value: string(ApplyTimeoutMinutes)
-      }
-      {
-        name: 'GHES_READY_TIMEOUT_MIN'
-        value: string(ReadyTimeoutMinutes)
-      }
-      {
-        name: 'GHES_SKIP_APPLY'
-        value: string(SkipApply)
-      }
-    ]
-    protectedParameters: [
-      {
-        name: 'GHES_MGMT_PASSWORD'
-        value: ManagementConsolePassword
-      }
-      {
-        name: 'GHES_LICENSE_B64'
-        value: LicenseBase64
-      }
-    ]
-  }
 }
 
 // ===================== Outputs =====================
@@ -482,15 +293,6 @@ output logicalNetworkId string = logicalNetwork.id
 
 @description('Resource ID of the Arc HybridCompute machine.')
 output machineId string = arcMachine.id
-
-@description('Resource ID of the Key Vault.')
-output keyVaultResourceId string = keyVault.id
-
-@description('URI of the Key Vault.')
-output keyVaultUri string = keyVault.properties.vaultUri
-
-@description('Resource ID of the post-config Run Command.')
-output runCommandResourceId string = postConfig.id
 
 // ---- Resolved (auto-sourced) values, surfaced for debugging what the spec picked ----
 @description('Resolved custom location resource ID.')
@@ -513,7 +315,3 @@ output resolvedDomainFqdn string = effectiveDomainFqdn
 
 @description('Resolved VM name.')
 output resolvedVmName string = effectiveVmName
-
-@description('Resolved GHES hostname (FQDN).')
-output resolvedGithubHostName string = effectiveGithubHostName
-

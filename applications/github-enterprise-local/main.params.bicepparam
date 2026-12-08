@@ -1,64 +1,55 @@
 using './main.bicep'
 
-// ----- Edge / Workload Orchestration -----
-param cloudTargetName = 'cloud-target'
-param infraCapabilityName = 'test-capability'
-param Location = 'eastus2'
-param contextId = '/subscriptions/<context-subscription-id>/resourceGroups/<context-resource-group>/providers/Microsoft.Edge/contexts/<your-edge-context>'
-param subscriptionId = '<subscription-id>'
-param resourceGroupName = '<template-spec-resource-group>'
-
-// ----- Single (merged) GHES solution template + single template spec -----
-param ghesSolutionTemplateName = 'ghes-solution-template'
-param ghesSolutionTemplateVersionName = '1.0.0'
-param ghesSpecName = 'ghesspec'
-param ghesSpecVersion = '1.0.0'
-
-// ----- Cluster (unlocks auto-resolution of networking/infra from deploymentSettings) -----
+// Deploy into the resource group containing the Azure Local cluster and custom location.
+param Location = 'eastus'
 param clusterName = '<azure-local-cluster-name>'
 
-// ----- Image -----
-// CustomLocationId is auto-derived from clusterName. Provide only to override.
-param VmImageName = 'ghes-image'
+// Blank creates defaultContext. Supply a full context resource ID to reuse a tenant context.
+param existingContextId = ''
+
 param LocalSharePath = 'C:\\ClusterStorage\\<share>\\<github-enterprise-image>.vhdx'
 param StoragePathId = '/subscriptions/<subscription-id>/resourceGroups/<cluster-registration-rg>/providers/Microsoft.AzureStackHCI/storageContainers/<storage-container-name>'
-param CreateImage = true
-
-// ----- Logical network -----
-// AddressPrefix, VmSwitchName, DnsServers, DefaultGateway are auto-derived from deploymentSettings.
-// StartIp/EndIp are NOT in deploymentSettings and must be provided.
 param LogicalNetworkName = 'ghes-lnet'
-param IpAllocationMethod = 'Static'
-param Vlan = 0
 param StartIp = '10.0.0.52'
 param EndIp = '10.0.0.60'
-
-// ----- VM -----
-// VmName is auto-derived (<VmNamePrefix>-1). Provide only to override.
+param VmName = 'ghes-1'
 param AdminUsername = 'ghesadmin'
-param AdminPassword = readEnvironmentVariable('GHES_ADMIN_PASSWORD','')
 param CPU = 16
 param Memory = 32768
-param NumberDataDisks = 1
 param DiskSizeGB = 500
 
-// ----- Key Vault -----
-param KeyVaultName = '<globally-unique-keyvault-name>'
-param KeyVaultSkuName = 'standard'
-param ManagementConsolePasswordSecretName = 'ghes-mgmt-console-password'
-param AdminPasswordSecretName = 'ghes-admin-password'
-param ManagementConsolePassword = readEnvironmentVariable('GHES_MGMT_CONSOLE_PASSWORD','')
+// Existing RBAC-enabled vault in the same Entra tenant; it is not created by this deployment.
+param KeyVaultResourceId = '/subscriptions/<vault-subscription-id>/resourceGroups/<vault-resource-group>/providers/Microsoft.KeyVault/vaults/<vault-name>'
+param AdminPassword = readEnvironmentVariable('GHES_ADMIN_PASSWORD')
+param GithubManagementConsolePassword = readEnvironmentVariable('GHES_MGMT_CONSOLE_PASSWORD')
+param LicenseBase64 = readEnvironmentVariable('GHES_LICENSE_B64')
 
-// ----- Post-Config -----
-// GithubHostName is auto-derived (<GithubHostLabel>.<domainFqdn>). Provide only to override.
-param LicenseBase64 = readEnvironmentVariable('GHES_LICENSE_B64','')
-param SubdomainIsolation = true
-param SignupEnabled = false
-param PublicPages = false
-param ManagePort = 8443
-param ApplyTimeoutMinutes = 120
+// Optional LDAP: supply the complete set to enable it. Accounts/groups must already exist.
+param DomainController = ''
+param LdapBaseDomainName = ''
+param GHESAdminUsername = ''
+param GHESAdminPassword = readEnvironmentVariable('GHES_LDAP_BIND_PASSWORD', '')
+param LdapUserGroups = ''
+param LdapAdminGroup = ''
+param LdapMethod = 'SSL'
+
+// Optional TLS: certificate/full chain and unencrypted RSA private key must be supplied together.
+param TlsCertificateBase64 = readEnvironmentVariable('GHES_TLS_CERTIFICATE_B64', '')
+param TlsPrivateKeyBase64 = readEnvironmentVariable('GHES_TLS_PRIVATE_KEY_B64', '')
+param TlsCaBase64 = readEnvironmentVariable('GHES_TLS_CA_B64', '')
+param SshPublicKey = ''
+
+// Both template specs are published automatically in the deployment resource group.
+// For configuration changes on a redeploy, increment both solution-template versions.
+param ghesSpecVersion = '1.0.0'
+param ghesPostConfigSpecVersion = '1.0.0'
+param ghesSolutionTemplateVersionName = '1.0.0'
+param ghesPostConfigSolutionTemplateVersionName = '1.0.0'
+
+// Networking/custom location/hostname default to values derived from deploymentSettings.
+// Set CreateImage=false on redeploys to reference the existing VmImageName.
+param CreateImage = true
+param SubdomainIsolation = false
+param ApplyTimeoutMinutes = 180
 param ReadyTimeoutMinutes = 30
-param SkipApply = false
 param AsyncExecution = false
-param RunCommandName = 'ghes-postconfig'
-

@@ -1,0 +1,539 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.47.16.16243",
+      "templateHash": "6607849965396451504"
+    }
+  },
+  "parameters": {
+    "clusterName": {
+      "type": "string",
+      "metadata": {
+        "description": "Azure Local cluster name; its deploymentSettings/default supplies domain/gateway/DNS/subnet/switch, and its custom location is derived by convention."
+      }
+    },
+    "ImageName": {
+      "type": "string",
+      "defaultValue": "ghes-image",
+      "metadata": {
+        "description": "Name for the VM image."
+      }
+    },
+    "CustomLocationId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "OVERRIDE: Resource ID of the custom location for Azure Local. Blank => derived by convention <clusterName>-customlocation."
+      }
+    },
+    "LocalSharePath": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Local file share path for the source image (VHDX). Required only when CreateImage=true."
+      }
+    },
+    "StoragePathId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the storage path (container) where the image is stored."
+      }
+    },
+    "CreateImage": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Create the gallery image (true) or reference an existing one (false). Set false on redeploys against an existing image."
+      }
+    },
+    "ExistingImageResourceId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "When CreateImage=false: Resource ID of an existing gallery image. Blank => the image named <ImageName> in this resource group."
+      }
+    },
+    "LogicalNetworkName": {
+      "type": "string",
+      "defaultValue": "ghes-lnet",
+      "metadata": {
+        "description": "Name of the logical network resource."
+      }
+    },
+    "IpAllocationMethod": {
+      "type": "string",
+      "defaultValue": "Static",
+      "metadata": {
+        "description": "IP allocation method for the subnet (e.g. Static)."
+      }
+    },
+    "AddressPrefix": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "OVERRIDE: CIDR address prefix for the subnet (e.g. 10.0.0.0/24). Blank => derived from deploymentSettings subnetMask + gateway (octet-aligned masks /8,/16,/24). REQUIRED for non-octet-aligned masks."
+      }
+    },
+    "Vlan": {
+      "type": "int",
+      "defaultValue": 0,
+      "minValue": 0,
+      "maxValue": 4094,
+      "metadata": {
+        "description": "VLAN ID for the subnet (0-4094). Use 0 for untagged."
+      }
+    },
+    "Location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Azure region/location for the deployment metadata."
+      }
+    },
+    "VmSwitchName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "OVERRIDE: Name of the Hyper-V virtual switch. Blank => derived from deploymentSettings host-network intent (ConvergedSwitch(<intent>))."
+      }
+    },
+    "StartIp": {
+      "type": "string",
+      "metadata": {
+        "description": "Static IP for the GHES VM; also the start of the workload IP pool (NOT in deploymentSettings)."
+      }
+    },
+    "EndIp": {
+      "type": "string",
+      "metadata": {
+        "description": "End of the workload IP pool (NOT in deploymentSettings)."
+      }
+    },
+    "DnsServers": {
+      "type": "array",
+      "defaultValue": [],
+      "metadata": {
+        "description": "OVERRIDE: One or more DNS server IP addresses. Empty array => from deploymentSettings."
+      }
+    },
+    "DefaultGateway": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "OVERRIDE: Default gateway IP address for the subnet. Blank => from deploymentSettings."
+      }
+    },
+    "VmName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "OVERRIDE: Name of the virtual machine / Arc machine to create. Blank => <VmNamePrefix>-1."
+      }
+    },
+    "VmNamePrefix": {
+      "type": "string",
+      "defaultValue": "ghes",
+      "metadata": {
+        "description": "Hostname prefix used when VmName is blank."
+      }
+    },
+    "AdminUsername": {
+      "type": "string",
+      "metadata": {
+        "description": "Administrator username for the VM."
+      }
+    },
+    "KeyVaultId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the existing Key Vault containing the VM administrator password."
+      }
+    },
+    "AdminPasswordKeyName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the VM administrator password secret, not the password value."
+      }
+    },
+    "CPU": {
+      "type": "int",
+      "defaultValue": 16,
+      "allowedValues": [
+        4,
+        8,
+        16,
+        32
+      ],
+      "metadata": {
+        "description": "Number of virtual processors to assign to the VM."
+      }
+    },
+    "Memory": {
+      "type": "int",
+      "defaultValue": 32768,
+      "minValue": 32768,
+      "maxValue": 131072,
+      "metadata": {
+        "description": "Memory to assign to the VM, in MB."
+      }
+    },
+    "DiskSizeGB": {
+      "type": "int",
+      "defaultValue": 500,
+      "minValue": 500,
+      "metadata": {
+        "description": "Size of each data disk in GB."
+      }
+    }
+  },
+  "variables": {
+    "NumberDataDisks": 1,
+    "effectiveCustomLocationId": "[if(empty(parameters('CustomLocationId')), resourceId('Microsoft.ExtendedLocation/customLocations', format('{0}-customlocation', parameters('clusterName'))), parameters('CustomLocationId'))]",
+    "maskToPrefix": {
+      "255.0.0.0": 8,
+      "255.255.0.0": 16,
+      "255.255.255.0": 24
+    },
+    "effectiveVmName": "[if(empty(parameters('VmName')), format('{0}-1', parameters('VmNamePrefix')), parameters('VmName'))]",
+    "effectiveImageId": "[if(parameters('CreateImage'), resourceId('Microsoft.AzureStackHCI/galleryImages', parameters('ImageName')), if(empty(parameters('ExistingImageResourceId')), resourceId('Microsoft.AzureStackHCI/galleryImages', parameters('ImageName')), parameters('ExistingImageResourceId')))]",
+    "keyVaultIdSegments": "[split(parameters('KeyVaultId'), '/')]"
+  },
+  "resources": [
+    {
+      "condition": "[parameters('CreateImage')]",
+      "type": "Microsoft.AzureStackHCI/galleryImages",
+      "apiVersion": "2025-04-01-preview",
+      "name": "[parameters('ImageName')]",
+      "location": "[parameters('Location')]",
+      "extendedLocation": {
+        "name": "[variables('effectiveCustomLocationId')]",
+        "type": "CustomLocation"
+      },
+      "tags": {},
+      "properties": {
+        "osType": "Linux",
+        "hyperVGeneration": "V2",
+        "containerId": "[parameters('StoragePathId')]",
+        "imagePath": "[parameters('LocalSharePath')]"
+      }
+    },
+    {
+      "type": "Microsoft.AzureStackHCI/logicalNetworks",
+      "apiVersion": "2025-04-01-preview",
+      "name": "[parameters('LogicalNetworkName')]",
+      "location": "[parameters('Location')]",
+      "extendedLocation": {
+        "type": "CustomLocation",
+        "name": "[variables('effectiveCustomLocationId')]"
+      },
+      "tags": {},
+      "properties": {
+        "subnets": [
+          {
+            "name": "[parameters('LogicalNetworkName')]",
+            "properties": {
+              "ipAllocationMethod": "[parameters('IpAllocationMethod')]",
+              "addressPrefix": "[if(not(empty(parameters('AddressPrefix'))), parameters('AddressPrefix'), if(empty(if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 24), format('{0}.{1}.{2}.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[2]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 16), format('{0}.{1}.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 8), format('{0}.0.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0]), '')))), '', format('{0}/{1}', if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 24), format('{0}.{1}.{2}.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[2]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 16), format('{0}.{1}.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 8), format('{0}.0.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0]), ''))), int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)))))]",
+              "vlan": "[parameters('Vlan')]",
+              "ipPools": [
+                {
+                  "name": "[format('{0}_ippool', parameters('LogicalNetworkName'))]",
+                  "start": "[parameters('StartIp')]",
+                  "end": "[parameters('EndIp')]"
+                }
+              ],
+              "routeTable": {
+                "properties": {
+                  "routes": [
+                    {
+                      "name": "[parameters('LogicalNetworkName')]",
+                      "properties": {
+                        "addressPrefix": "0.0.0.0/0",
+                        "nextHopIpAddress": "[if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway'))]"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "vmSwitchName": "[if(not(empty(parameters('VmSwitchName'))), parameters('VmSwitchName'), format('ConvergedSwitch({0})', toLower(reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.hostNetwork.intents[0].name)))]",
+        "dhcpOptions": {
+          "dnsServers": "[if(empty(parameters('DnsServers')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].dnsServers, parameters('DnsServers'))]"
+        }
+      }
+    },
+    {
+      "copy": {
+        "name": "dataDisks",
+        "count": "[length(range(0, variables('NumberDataDisks')))]"
+      },
+      "type": "Microsoft.AzureStackHCI/virtualHardDisks",
+      "apiVersion": "2025-04-01-preview",
+      "name": "[format('{0}-datadisk{1}', variables('effectiveVmName'), range(0, variables('NumberDataDisks'))[copyIndex()])]",
+      "location": "[parameters('Location')]",
+      "extendedLocation": {
+        "type": "CustomLocation",
+        "name": "[variables('effectiveCustomLocationId')]"
+      },
+      "properties": {
+        "diskSizeGB": "[parameters('DiskSizeGB')]",
+        "dynamic": true
+      }
+    },
+    {
+      "type": "Microsoft.HybridCompute/machines",
+      "apiVersion": "2023-06-20-preview",
+      "name": "[variables('effectiveVmName')]",
+      "location": "[parameters('Location')]",
+      "kind": "HCI",
+      "identity": {
+        "type": "SystemAssigned"
+      }
+    },
+    {
+      "type": "Microsoft.AzureStackHCI/networkInterfaces",
+      "apiVersion": "2025-04-01-preview",
+      "name": "[variables('effectiveVmName')]",
+      "location": "[parameters('Location')]",
+      "extendedLocation": {
+        "type": "CustomLocation",
+        "name": "[variables('effectiveCustomLocationId')]"
+      },
+      "properties": {
+        "ipConfigurations": [
+          {
+            "name": "[variables('effectiveVmName')]",
+            "properties": {
+              "gateway": "[if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway'))]",
+              "privateIPAddress": "[parameters('StartIp')]",
+              "subnet": {
+                "id": "[resourceId('Microsoft.AzureStackHCI/logicalNetworks', parameters('LogicalNetworkName'))]"
+              }
+            }
+          }
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.AzureStackHCI/logicalNetworks', parameters('LogicalNetworkName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "ghes-vm",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "VmName": {
+            "value": "[variables('effectiveVmName')]"
+          },
+          "CustomLocationId": {
+            "value": "[variables('effectiveCustomLocationId')]"
+          },
+          "ImageId": {
+            "value": "[variables('effectiveImageId')]"
+          },
+          "StoragePathId": {
+            "value": "[parameters('StoragePathId')]"
+          },
+          "AdminUsername": {
+            "value": "[parameters('AdminUsername')]"
+          },
+          "AdminPassword": {
+            "reference": {
+              "keyVault": {
+                "id": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('keyVaultIdSegments')[2], variables('keyVaultIdSegments')[4]), 'Microsoft.KeyVault/vaults', variables('keyVaultIdSegments')[8])]"
+              },
+              "secretName": "[parameters('AdminPasswordKeyName')]"
+            }
+          },
+          "CPU": {
+            "value": "[parameters('CPU')]"
+          },
+          "Memory": {
+            "value": "[parameters('Memory')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.47.16.16243",
+              "templateHash": "6397923900196505024"
+            }
+          },
+          "parameters": {
+            "VmName": {
+              "type": "string"
+            },
+            "CustomLocationId": {
+              "type": "string"
+            },
+            "ImageId": {
+              "type": "string"
+            },
+            "StoragePathId": {
+              "type": "string"
+            },
+            "AdminUsername": {
+              "type": "string"
+            },
+            "AdminPassword": {
+              "type": "securestring"
+            },
+            "CPU": {
+              "type": "int"
+            },
+            "Memory": {
+              "type": "int"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.AzureStackHCI/virtualMachineInstances",
+              "apiVersion": "2025-04-01-preview",
+              "scope": "[resourceId('Microsoft.HybridCompute/machines', parameters('VmName'))]",
+              "name": "default",
+              "extendedLocation": {
+                "type": "CustomLocation",
+                "name": "[parameters('CustomLocationId')]"
+              },
+              "properties": {
+                "osProfile": {
+                  "adminUsername": "[parameters('AdminUsername')]",
+                  "adminPassword": "[parameters('AdminPassword')]",
+                  "computerName": "[parameters('VmName')]",
+                  "linuxConfiguration": {
+                    "provisionVMAgent": true,
+                    "provisionVMConfigAgent": true
+                  }
+                },
+                "hardwareProfile": {
+                  "vmSize": "Default",
+                  "processors": "[parameters('CPU')]",
+                  "memoryMB": "[parameters('Memory')]"
+                },
+                "securityProfile": {
+                  "uefiSettings": {
+                    "secureBootEnabled": false
+                  }
+                },
+                "storageProfile": {
+                  "copy": [
+                    {
+                      "name": "dataDisks",
+                      "count": "[length(range(0, 1))]",
+                      "input": {
+                        "id": "[resourceId('Microsoft.AzureStackHCI/virtualHardDisks', format('{0}-datadisk{1}', parameters('VmName'), range(0, 1)[copyIndex('dataDisks')]))]"
+                      }
+                    }
+                  ],
+                  "imageReference": {
+                    "id": "[parameters('ImageId')]"
+                  },
+                  "vmConfigStoragePathId": "[parameters('StoragePathId')]"
+                },
+                "networkProfile": {
+                  "networkInterfaces": [
+                    {
+                      "id": "[resourceId('Microsoft.AzureStackHCI/networkInterfaces', parameters('VmName'))]"
+                    }
+                  ]
+                },
+                "httpProxyConfig": {}
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.HybridCompute/machines', variables('effectiveVmName'))]",
+        "dataDisks",
+        "[resourceId('Microsoft.AzureStackHCI/galleryImages', parameters('ImageName'))]",
+        "[resourceId('Microsoft.AzureStackHCI/networkInterfaces', variables('effectiveVmName'))]"
+      ]
+    }
+  ],
+  "outputs": {
+    "imageId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the gallery image used by the VM (created or existing)."
+      },
+      "value": "[variables('effectiveImageId')]"
+    },
+    "logicalNetworkId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the created logical network."
+      },
+      "value": "[resourceId('Microsoft.AzureStackHCI/logicalNetworks', parameters('LogicalNetworkName'))]"
+    },
+    "machineId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the Arc HybridCompute machine."
+      },
+      "value": "[resourceId('Microsoft.HybridCompute/machines', variables('effectiveVmName'))]"
+    },
+    "resolvedCustomLocationId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resolved custom location resource ID."
+      },
+      "value": "[variables('effectiveCustomLocationId')]"
+    },
+    "resolvedGateway": {
+      "type": "string",
+      "metadata": {
+        "description": "Resolved default gateway."
+      },
+      "value": "[if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway'))]"
+    },
+    "resolvedAddressPrefix": {
+      "type": "string",
+      "metadata": {
+        "description": "Resolved subnet CIDR (address prefix)."
+      },
+      "value": "[if(not(empty(parameters('AddressPrefix'))), parameters('AddressPrefix'), if(empty(if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 24), format('{0}.{1}.{2}.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[2]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 16), format('{0}.{1}.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 8), format('{0}.0.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0]), '')))), '', format('{0}/{1}', if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 24), format('{0}.{1}.{2}.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[2]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 16), format('{0}.{1}.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 8), format('{0}.0.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0]), ''))), int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)))))]"
+    },
+    "resolvedDnsServers": {
+      "type": "array",
+      "metadata": {
+        "description": "Resolved DNS servers."
+      },
+      "value": "[if(empty(parameters('DnsServers')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].dnsServers, parameters('DnsServers'))]"
+    },
+    "resolvedVmSwitchName": {
+      "type": "string",
+      "metadata": {
+        "description": "Resolved VM switch name."
+      },
+      "value": "[if(not(empty(parameters('VmSwitchName'))), parameters('VmSwitchName'), format('ConvergedSwitch({0})', toLower(reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.hostNetwork.intents[0].name)))]"
+    },
+    "resolvedDomainFqdn": {
+      "type": "string",
+      "metadata": {
+        "description": "Resolved AD domain FQDN."
+      },
+      "value": "[reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.domainFqdn]"
+    },
+    "resolvedVmName": {
+      "type": "string",
+      "metadata": {
+        "description": "Resolved VM name."
+      },
+      "value": "[variables('effectiveVmName')]"
+    }
+  }
+}

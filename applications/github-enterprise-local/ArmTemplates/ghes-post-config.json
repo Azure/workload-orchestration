@@ -1,0 +1,397 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.47.16.16243",
+      "templateHash": "4340560018277339411"
+    }
+  },
+  "parameters": {
+    "Location": {
+      "type": "string"
+    },
+    "VmName": {
+      "type": "string"
+    },
+    "KeyVaultUri": {
+      "type": "string"
+    },
+    "LicenseBase64Part1KeyName": {
+      "type": "string"
+    },
+    "LicenseBase64Part2KeyName": {
+      "type": "string"
+    },
+    "GithubHostName": {
+      "type": "string"
+    },
+    "SubdomainIsolation": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "SignupEnabled": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "PublicPages": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "ManagePort": {
+      "type": "int",
+      "defaultValue": 8443
+    },
+    "ApplyTimeoutMinutes": {
+      "type": "int",
+      "defaultValue": 180
+    },
+    "ReadyTimeoutMinutes": {
+      "type": "int",
+      "defaultValue": 30
+    },
+    "SkipApply": {
+      "type": "bool",
+      "defaultValue": false,
+      "allowedValues": [
+        false
+      ]
+    },
+    "AsyncExecution": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "RunCommandName": {
+      "type": "string",
+      "defaultValue": "ghes-postconfig"
+    },
+    "internalBaseTimestamp": {
+      "type": "string",
+      "defaultValue": "[utcNow()]"
+    },
+    "ManagementConsolePasswordSecretName": {
+      "type": "string"
+    },
+    "LdapHost": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "LdapPort": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "LdapBaseDn": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "LdapBindDn": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "LdapBindPasswordSecretName": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "LdapUserGroups": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "LdapAdminGroup": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "LdapUid": {
+      "type": "string",
+      "defaultValue": "sAMAccountName",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "LdapMethod": {
+      "type": "string",
+      "defaultValue": "SSL",
+      "allowedValues": [
+        "Plain",
+        "SSL"
+      ]
+    },
+    "TlsCertificateSecretName": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "TlsPrivateKeySecretName": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "TlsCaSecretName": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "InstallTlsCa": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "Verify": {
+      "type": "bool",
+      "defaultValue": true
+    },
+    "VerifyStrict": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "ConfigureLdap": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "ConfigureTls": {
+      "type": "bool",
+      "defaultValue": false
+    },
+    "SshPublicKey": {
+      "type": "string",
+      "defaultValue": ""
+    }
+  },
+  "variables": {
+    "postConfigScript": "#!/usr/bin/env bash\r\n# =============================================================================\r\n# post-config.sh  -  GHES on Azure Local on-box post-configuration (Phase 2b).\r\n#\r\n# Runs ON the GitHub Enterprise Server appliance, as root, via the Azure Arc\r\n# managed Run Command (Microsoft.HybridCompute/machines/runCommands). It drives\r\n# the documented Manage API surface + native ghe-* CLI - the same surface the\r\n# PowerShell toolkit uses - so no external bootstrap VM/SSH is required:\r\n#\r\n#   POST /manage/v1/config/init      multipart: license=@<file>, password=<mgmt>   -> 202\r\n#   PUT  /manage/v1/config/settings  basic auth api_key:<mgmt>, JSON body          -> stage\r\n#   ghe-config-apply                 on-box, root                                  -> apply\r\n#\r\n# Run Command provides non-secret settings, a Key Vault URI, and secret names\r\n# as environment variables. Secret values are fetched on-box with the Arc\r\n# managed identity and are never echoed.\r\n#\r\n# SCOPE (Option 1, validation): license + management-console password, core\r\n# settings (hostname, subdomain isolation), two blocking config-apply passes,\r\n# optional SSH public-key upload, cloud-init disable, an on-box endpoint\r\n# self-verify (curl localhost) after the final apply, OPTIONAL LDAP auth-mode\r\n# (auth_mode=ldap) when LDAP parameters are supplied, and OPTIONAL BYO TLS\r\n# certificate (ghe-ssl-certificate-setup) when GHES_TLS_CERT_B64/KEY_B64 are set.\r\n# NOT done here (kept MANUAL by decision): Active Directory objects and DNS\r\n# records. Configure those out-of-band before this runs (the LDAP bind account\r\n# and groups must already exist).\r\n# =============================================================================\r\nset -uo pipefail\r\numask 077\r\n\r\n# ---- Required tools: fail before file creation or network/appliance calls ----\r\nfor required_command in curl jq; do\r\n    command -v \"$required_command\" >/dev/null 2>&1 || {\r\n        printf '[post-config] ERROR: required command not found: %s. No configuration performed.\\n' \"$required_command\" >&2\r\n        exit 1\r\n    }\r\ndone\r\nif [[ \"${GHES_SKIP_APPLY:-false}\" != [tT][rR][uU][eE] ||\r\n      \"${GHES_CONFIGURE_TLS:-false}\" == [tT][rR][uU][eE] ]]; then\r\n    command -v timeout >/dev/null 2>&1 || {\r\n        printf '[post-config] ERROR: configuration applies or custom TLS require command: timeout. No configuration performed.\\n' >&2\r\n        exit 1\r\n    }\r\n    timeout --version 2>/dev/null | grep -q 'GNU coreutils' || {\r\n        printf '[post-config] ERROR: configuration applies or custom TLS require GNU-compatible timeout. No configuration performed.\\n' >&2\r\n        exit 1\r\n    }\r\nfi\r\ncase \"${GHES_CONFIGURE_TLS:-false}\" in\r\n    [tT][rR][uU][eE])\r\n        command -v openssl >/dev/null 2>&1 || {\r\n            printf '[post-config] ERROR: custom TLS requires command: openssl. No configuration performed.\\n' >&2\r\n            exit 1\r\n        }\r\n        ;;\r\nesac\r\nunset required_command\r\n\r\n# ---- Inputs (environment variables from Run Command parameters) -------------\r\nGHES_HOSTNAME=\"${GHES_HOSTNAME:-}\"                       # required, e.g. githubenterpriselocal.<domain>\r\nGHES_MGMT_PASSWORD=\"\"                                  # fetched from Key Vault\r\nGHES_LICENSE_B64=\"\"                                    # joined from two Key Vault secrets\r\nGHES_SUBDOMAIN_ISOLATION=\"${GHES_SUBDOMAIN_ISOLATION:-false}\"\r\nGHES_SIGNUP_ENABLED=\"${GHES_SIGNUP_ENABLED:-false}\"\r\nGHES_PUBLIC_PAGES=\"${GHES_PUBLIC_PAGES:-false}\"\r\nGHES_MANAGE_PORT=\"${GHES_MANAGE_PORT:-8443}\"\r\nGHES_APPLY_TIMEOUT_MIN=\"${GHES_APPLY_TIMEOUT_MIN:-120}\"  # cap on ghe-config-apply\r\nGHES_READY_TIMEOUT_MIN=\"${GHES_READY_TIMEOUT_MIN:-30}\"   # wait for Manage API + initial apply\r\nGHES_SKIP_APPLY=\"${GHES_SKIP_APPLY:-false}\"              # stage settings only (no apply)\r\nGHES_VERIFY=\"${GHES_VERIFY:-true}\"                       # run on-box endpoint self-verify after apply\r\nGHES_VERIFY_STRICT=\"${GHES_VERIFY_STRICT:-false}\"        # make a failed self-verify fatal (default: warn only)\r\nGHES_APPLY_POLL_SEC=\"${GHES_APPLY_POLL_SEC:-15}\"         # log polling cadence while waiting for ghe-config-apply\r\nGHES_APPLY_IDLE_TIMEOUT_SEC=\"${GHES_APPLY_IDLE_TIMEOUT_SEC:-600}\" # max settle wait for no apply process\r\nGHES_KEYVAULT_URI=\"${GHES_KEYVAULT_URI:-}\"\r\nGHES_LICENSE_PART1_SECRET_NAME=\"${GHES_LICENSE_PART1_SECRET_NAME:-}\"\r\nGHES_LICENSE_PART2_SECRET_NAME=\"${GHES_LICENSE_PART2_SECRET_NAME:-}\"\r\nGHES_MGMT_PASSWORD_SECRET_NAME=\"${GHES_MGMT_PASSWORD_SECRET_NAME:-}\"\r\nGHES_LDAP_BIND_PASSWORD_SECRET_NAME=\"${GHES_LDAP_BIND_PASSWORD_SECRET_NAME:-}\"\r\nGHES_TLS_CERT_SECRET_NAME=\"${GHES_TLS_CERT_SECRET_NAME:-}\"\r\nGHES_TLS_KEY_SECRET_NAME=\"${GHES_TLS_KEY_SECRET_NAME:-}\"\r\nGHES_TLS_CA_SECRET_NAME=\"${GHES_TLS_CA_SECRET_NAME:-}\"\r\nGHES_CONFIGURE_LDAP=\"${GHES_CONFIGURE_LDAP:-false}\"\r\nGHES_CONFIGURE_TLS=\"${GHES_CONFIGURE_TLS:-false}\"\r\nGHES_INSTALL_TLS_CA=\"${GHES_INSTALL_TLS_CA:-false}\"\r\n\r\n# Optional LDAP (auth_mode=ldap), configured on-box in the same settings PUT. Supply GHES_LDAP_HOST +\r\n# base DN + bind DN/password + user groups to enable; leave GHES_LDAP_HOST empty to skip (LDAP then\r\n# stays out-of-band / via the PowerShell Invoke-GhesLdapConfigurationViaRest cmdlet).\r\nGHES_LDAP_HOST=\"${GHES_LDAP_HOST:-}\"\r\nGHES_LDAP_PORT=\"${GHES_LDAP_PORT:-}\"\r\nGHES_LDAP_BASE=\"${GHES_LDAP_BASE:-}\"                     # base DN, e.g. DC=corp,DC=contoso,DC=com\r\nGHES_LDAP_BIND_DN=\"${GHES_LDAP_BIND_DN:-}\"\r\nGHES_LDAP_BIND_PASSWORD=\"\"                             # fetched only when LDAP is requested\r\nGHES_LDAP_USER_GROUPS=\"${GHES_LDAP_USER_GROUPS:-}\"       # comma-separated group names allowed to sign in\r\nGHES_LDAP_ADMIN_GROUP=\"${GHES_LDAP_ADMIN_GROUP:-}\"       # group whose members become site admins\r\nGHES_LDAP_UID=\"${GHES_LDAP_UID:-sAMAccountName}\"\r\nGHES_LDAP_METHOD=\"${GHES_LDAP_METHOD:-SSL}\"              # Plain or SSL\r\n\r\n# Optional SSH public key upload to GHES Manage API (/manage/v1/access/ssh).\r\nGHES_SSH_PUBLIC_KEY=\"${GHES_SSH_PUBLIC_KEY:-}\"          # OpenSSH-format public key\r\nGHES_SSH_PUBLIC_KEY_B64=\"${GHES_SSH_PUBLIC_KEY_B64:-}\"  # base64(OpenSSH public key)\r\n\r\n# Optional BYO TLS certificate for the appliance's HTTPS endpoint. Supply GHES_TLS_CERT_B64 +\r\n# GHES_TLS_KEY_B64 (both base64 PEM) to replace the auto-generated self-signed cert with a real one\r\n# via ghe-ssl-certificate-setup, staged before ghe-config-apply so the apply activates it. For\r\n# subdomain isolation the cert must carry a *.<host> wildcard SAN. Leave GHES_TLS_CERT_B64 empty to\r\n# keep the appliance's self-signed cert. GHES_TLS_CA_B64 optionally installs a trusted root/chain.\r\nGHES_TLS_CERT_B64=\"\"                                   # fetched only when TLS is requested\r\nGHES_TLS_KEY_B64=\"\"                                    # fetched only when TLS is requested\r\nGHES_TLS_CA_B64=\"\"                                     # fetched only when CA installation is requested\r\nGHES_TLS_CERT_PATH=\"${GHES_TLS_CERT_PATH:-/etc/ssl/certs/ghe.crt}\"\r\nGHES_TLS_KEY_PATH=\"${GHES_TLS_KEY_PATH:-/etc/ssl/private/ghe.key}\"\r\n\r\nlog()  { printf '%s [post-config] %s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$*\"; }\r\ndie()  { log \"ERROR: $*\"; cleanup; exit 1; }\r\ncleanup() {\r\n    rm -f \"${LIC_FILE:-}\" \"${PW_FILE:-}\" \"${INIT_OUT:-}\" \"${SETTINGS_OUT:-}\" \"${SSH_OUT:-}\" \\\r\n        \"${CERT_FILE:-}\" \"${KEY_FILE:-}\" \"${CA_FILE:-}\" \"${COMBINED_FILE:-}\" \\\r\n        \"${HIMDS_HEADERS:-}\" \"${TOKEN_OUT:-}\" \"${SECRET_OUT:-}\" 2>/dev/null || true\r\n    unset ACCESS_TOKEN HIMDS_CHALLENGE LICENSE_PART1 LICENSE_PART2 GHES_MGMT_PASSWORD GHES_LICENSE_B64 GHES_LDAP_BIND_PASSWORD GHES_TLS_CERT_B64 GHES_TLS_KEY_B64 GHES_TLS_CA_B64\r\n}\r\ntrap cleanup EXIT\r\n\r\nLIC_FILE=\"$(mktemp /tmp/ghes-license.XXXXXX.ghl)\" || die \"could not create license temporary file.\"\r\nPW_FILE=\"$(mktemp /tmp/ghes-pw.XXXXXX)\" || die \"could not create management-password temporary file.\"\r\nINIT_OUT=\"$(mktemp /tmp/ghes-init.XXXXXX.out)\" || die \"could not create initialization-response temporary file.\"\r\nSETTINGS_OUT=\"$(mktemp /tmp/ghes-settings.XXXXXX.out)\" || die \"could not create settings-response temporary file.\"\r\nSSH_OUT=\"$(mktemp /tmp/ghes-ssh.XXXXXX.out)\" || die \"could not create SSH-response temporary file.\"\r\nCERT_FILE=\"$(mktemp /tmp/ghes-tls.XXXXXX.crt)\" || die \"could not create TLS-certificate temporary file.\"\r\nKEY_FILE=\"$(mktemp /tmp/ghes-tls.XXXXXX.key)\" || die \"could not create TLS-key temporary file.\"\r\nCA_FILE=\"$(mktemp /tmp/ghes-tls.XXXXXX.ca)\" || die \"could not create TLS-CA temporary file.\"\r\nCOMBINED_FILE=\"$(mktemp /tmp/ghes-tls.XXXXXX.pem)\" || die \"could not create combined-PEM temporary file.\"\r\nHIMDS_HEADERS=\"$(mktemp /tmp/ghes-himds-headers.XXXXXX.out)\" || die \"could not create Arc HIMDS-header temporary file.\"\r\nTOKEN_OUT=\"$(mktemp /tmp/ghes-token.XXXXXX.json)\" || die \"could not create Arc token-response temporary file.\"\r\nSECRET_OUT=\"$(mktemp /tmp/ghes-secret.XXXXXX.json)\" || die \"could not create Key Vault-response temporary file.\"\r\nHIMDS_ENDPOINT=\"http://127.0.0.1:40342/metadata/identity/oauth2/token\"\r\nKEYVAULT_RESOURCE=\"https://vault.azure.net\"\r\nHIMDS_API_VERSION=\"2020-06-01\"\r\nKEYVAULT_API_VERSION=\"7.4\"\r\nACCESS_TOKEN=\"\"; HIMDS_CHALLENGE=\"\"\r\n\r\nlc() { printf '%s' \"$1\" | tr '[:upper:]' '[:lower:]'; }\r\n\r\n# Existing builders add quotes; return only the escaped JSON string contents.\r\njson_escape() { printf '%s' \"$1\" | jq -Rsr 'tojson | .[1:-1]' 2>/dev/null; }\r\n\r\n# Build a JSON array of strings from a comma-separated list (trims spaces, skips empty items).\r\njson_str_array() {\r\n    local csv=$1 out='' first=1 item esc oldifs=$IFS\r\n    IFS=','\r\n    for item in $csv; do\r\n        IFS=$oldifs\r\n        item=\"${item#\"${item%%[![:space:]]*}\"}\"; item=\"${item%\"${item##*[![:space:]]}\"}\"\r\n        if [[ -n \"$item\" ]]; then\r\n            esc=$(json_escape \"$item\") || return 1\r\n            if [[ $first -eq 1 ]]; then out=\"\\\"$esc\\\"\"; first=0; else out=\"$out,\\\"$esc\\\"\"; fi\r\n        fi\r\n        IFS=','\r\n    done\r\n    IFS=$oldifs\r\n    printf '[%s]' \"$out\"\r\n}\r\n\r\n# Build the ldap settings object for the Manage API (mirrors the PowerShell ConvertTo-GhesLdapSettings shape).\r\n# base is a single DN (which itself contains commas) -> wrap as a one-element array, not CSV-split.\r\nbuild_ldap_json() {\r\n    local host base uid bind_dn password method user_groups admin_group\r\n    host=$(json_escape \"$GHES_LDAP_HOST\") || return 1\r\n    base=$(json_escape \"$GHES_LDAP_BASE\") || return 1\r\n    uid=$(json_escape \"$GHES_LDAP_UID\") || return 1\r\n    bind_dn=$(json_escape \"$GHES_LDAP_BIND_DN\") || return 1\r\n    password=$(json_escape \"$GHES_LDAP_BIND_PASSWORD\") || return 1\r\n    method=$(json_escape \"$LMETHOD\") || return 1\r\n    user_groups=$(json_str_array \"$GHES_LDAP_USER_GROUPS\") || return 1\r\n    admin_group=$(json_escape \"$GHES_LDAP_ADMIN_GROUP\") || return 1\r\n    printf '{\"host\":\"%s\",\"port\":%s,\"base\":[\"%s\"],\"uid\":\"%s\",\"bind_dn\":\"%s\",\"password\":\"%s\",\"method\":\"%s\",\"user_groups\":%s,\"admin_group\":\"%s\",\"sync_enabled\":true}' \\\r\n        \"$host\" \"$GHES_LDAP_PORT\" \"$base\" \"$uid\" \"$bind_dn\" \"$password\" \"$method\" \"$user_groups\" \"$admin_group\"\r\n}\r\n\r\n# ---- Preconditions ----------------------------------------------------------\r\n[[ \"${EUID:-$(id -u)}\" -eq 0 ]] || die \"must run as root (Arc Linux Run Command runs as root by default).\"\r\ncommand -v ghe-config-apply >/dev/null 2>&1 || die \"ghe-config-apply not found - this does not look like a GHES appliance.\"\r\n[[ -n \"$GHES_HOSTNAME\" ]]      || die \"GHES_HOSTNAME is required.\"\r\n\r\n# ---- Key Vault input adapter ------------------------------------------------\r\nfor v in GHES_KEYVAULT_URI GHES_LICENSE_PART1_SECRET_NAME GHES_LICENSE_PART2_SECRET_NAME GHES_MGMT_PASSWORD_SECRET_NAME; do\r\n    [[ -n \"${!v}\" ]] || die \"$v is required.\"\r\ndone\r\nfor v in GHES_CONFIGURE_LDAP GHES_CONFIGURE_TLS GHES_INSTALL_TLS_CA; do\r\n    printf -v \"$v\" '%s' \"$(lc \"${!v}\")\"\r\n    [[ \"${!v}\" == \"true\" || \"${!v}\" == \"false\" ]] || die \"$v must be true or false.\"\r\ndone\r\nif [[ \"$GHES_CONFIGURE_LDAP\" == \"true\" ]]; then\r\n    for v in GHES_LDAP_HOST GHES_LDAP_BASE GHES_LDAP_BIND_DN GHES_LDAP_USER_GROUPS GHES_LDAP_BIND_PASSWORD_SECRET_NAME; do\r\n        [[ -n \"${!v}\" ]] || die \"$v is required when LDAP is requested.\"\r\n    done\r\nfi\r\nif [[ \"$GHES_CONFIGURE_TLS\" == \"true\" ]]; then\r\n    [[ -n \"$GHES_TLS_CERT_SECRET_NAME\" && -n \"$GHES_TLS_KEY_SECRET_NAME\" ]] \\\r\n        || die \"TLS certificate and key secret names are both required.\"\r\nfi\r\nif [[ \"$GHES_INSTALL_TLS_CA\" == \"true\" ]]; then\r\n    [[ \"$GHES_CONFIGURE_TLS\" == \"true\" && -n \"$GHES_TLS_CA_SECRET_NAME\" ]] \\\r\n        || die \"CA installation requires TLS and a CA secret name.\"\r\nfi\r\n[[ \"$(lc \"$GHES_KEYVAULT_URI\")\" =~ ^https://[A-Za-z0-9-]+[.]vault[.]azure[.]net(:443)?/?$ ]] \\\r\n    || die \"Invalid Key Vault URI.\"\r\n\r\nget_json_string() {\r\n    jq -esjr --arg field \"$2\" \\\r\n        'select(length == 1) | .[0][$field] | select(type == \"string\" and length > 0)' \\\r\n        \"$1\" 2>/dev/null\r\n}\r\n\r\nhimds_status=$(curl -sS -D \"$HIMDS_HEADERS\" -o /dev/null -w '%{http_code}' \\\r\n    --connect-timeout 5 --max-time 15 -H 'Metadata: true' --get \\\r\n    --data-urlencode \"api-version=${HIMDS_API_VERSION}\" \\\r\n    --data-urlencode \"resource=${KEYVAULT_RESOURCE}\" \"$HIMDS_ENDPOINT\" 2>/dev/null || echo 000)\r\nhimds_status=\"${himds_status: -3}\"\r\n[[ \"$himds_status\" == \"401\" ]] || die \"Arc HIMDS challenge request failed (HTTP ${himds_status}).\"\r\nchallenge_file=\"\"\r\nquoted_realm='^\"([^\"]+)\"[[:space:]]*$'\r\nplain_realm='^([^[:space:]]+)[[:space:]]*$'\r\nwhile IFS= read -r header || [[ -n \"$header\" ]]; do\r\n    header=\"${header%$'\\r'}\"\r\n    [[ \"$(lc \"${header%%:*}\")\" == \"www-authenticate\" ]] || continue\r\n    header_value=\"${header#*:}\"\r\n    [[ \"$(lc \"${header_value%%=*}\")\" =~ ^[[:space:]]*basic[[:space:]]+realm$ ]] || continue\r\n    realm=\"${header_value#*=}\"\r\n    if [[ \"$realm\" =~ $quoted_realm || \"$realm\" =~ $plain_realm ]]; then\r\n        challenge_file=\"${BASH_REMATCH[1]}\"\r\n        break\r\n    fi\r\ndone < \"$HIMDS_HEADERS\"\r\n[[ -n \"$challenge_file\" ]] || die \"Arc HIMDS challenge response was missing the challenge-file path.\"\r\nunset header header_value realm quoted_realm plain_realm\r\n[[ \"$challenge_file\" == /* && -f \"$challenge_file\" && ! -L \"$challenge_file\" ]] \\\r\n    || die \"Arc HIMDS returned an invalid challenge-file path.\"\r\nchallenge_owner=$(stat -c '%U' \"$challenge_file\" 2>/dev/null) || die \"Could not inspect Arc HIMDS challenge owner.\"\r\nchallenge_group=$(stat -c '%G' \"$challenge_file\" 2>/dev/null) || die \"Could not inspect Arc HIMDS challenge group.\"\r\nchallenge_mode=$(stat -c '%a' \"$challenge_file\" 2>/dev/null) || die \"Could not inspect Arc HIMDS challenge permissions.\"\r\n[[ \"$challenge_mode\" =~ ^[0-7]{3,4}$ ]] || die \"Arc HIMDS challenge permissions are unsafe.\"\r\nchallenge_mode_value=$((8#$challenge_mode))\r\ncase \"${challenge_owner}:${challenge_group}\" in\r\n    root:root|root:himds|himds:himds) ;;\r\n    *) die \"Arc HIMDS challenge ownership is unsafe.\" ;;\r\nesac\r\n[[ -r \"$challenge_file\" ]] || die \"Arc HIMDS challenge file is not readable.\"\r\n(( (challenge_mode_value & 0007) == 0 && (challenge_mode_value & 0030) == 0 )) \\\r\n    || die \"Arc HIMDS challenge permissions are unsafe.\"\r\nHIMDS_CHALLENGE=$(<\"$challenge_file\") || die \"Could not read the Arc HIMDS challenge file.\"\r\n[[ -n \"$HIMDS_CHALLENGE\" && \"$HIMDS_CHALLENGE\" =~ ^[A-Za-z0-9+/=_-]+$ ]] \\\r\n    || die \"Arc HIMDS challenge file was empty or invalid.\"\r\n\r\nhimds_status=$(printf 'header = \"Authorization: Basic %s\"\\n' \"$HIMDS_CHALLENGE\" |\r\n    curl -sS -o \"$TOKEN_OUT\" -w '%{http_code}' --connect-timeout 5 --max-time 30 \\\r\n        -H 'Metadata: true' -K - --get --data-urlencode \"api-version=${HIMDS_API_VERSION}\" \\\r\n        --data-urlencode \"resource=${KEYVAULT_RESOURCE}\" \"$HIMDS_ENDPOINT\" 2>/dev/null || echo 000)\r\nhimds_status=\"${himds_status: -3}\"\r\nunset HIMDS_CHALLENGE challenge_file challenge_owner challenge_group challenge_mode challenge_mode_value\r\n[[ \"$himds_status\" == \"200\" ]] || die \"Arc HIMDS token request failed (HTTP ${himds_status}).\"\r\nACCESS_TOKEN=$(get_json_string \"$TOKEN_OUT\" access_token) || die \"Arc HIMDS token response was invalid.\"\r\nrm -f \"$TOKEN_OUT\" || die \"Could not remove the Arc HIMDS token response.\"\r\n\r\nfetch_keyvault_secret() {\r\n    local secret_name=\"$1\" status attempt delay=5 max_attempts=6\r\n    [[ \"$secret_name\" =~ ^[A-Za-z0-9-]+$ ]] || die \"Invalid Key Vault secret name.\"\r\n    for ((attempt = 1; attempt <= max_attempts; attempt++)); do\r\n        : >\"$SECRET_OUT\" || die \"Could not clear the Key Vault response file.\"\r\n        status=$(printf 'header = \"Authorization: Bearer %s\"\\n' \"$ACCESS_TOKEN\" |\r\n            curl -sS -o \"$SECRET_OUT\" -w '%{http_code}' --connect-timeout 10 --max-time 60 \\\r\n                -K - --get --data-urlencode \"api-version=${KEYVAULT_API_VERSION}\" \\\r\n                \"${GHES_KEYVAULT_URI%/}/secrets/${secret_name}\" 2>/dev/null || echo 000)\r\n        status=\"${status: -3}\"\r\n        [[ \"$status\" == \"200\" ]] && return 0\r\n        if [[ \"$status\" =~ ^(401|403)$ && \"$attempt\" -lt \"$max_attempts\" ]]; then\r\n            log \"Key Vault authorization is not ready (HTTP ${status}); retrying in ${delay}s (${attempt}/${max_attempts}).\"\r\n            sleep \"$delay\"\r\n            delay=$((delay < 40 ? delay * 2 : 60))\r\n            continue\r\n        fi\r\n        die \"Key Vault secret retrieval failed (HTTP ${status}, attempt ${attempt}/${max_attempts}); response body suppressed.\"\r\n    done\r\n}\r\n\r\nfetch_keyvault_secret \"$GHES_LICENSE_PART1_SECRET_NAME\"\r\nLICENSE_PART1=$(get_json_string \"$SECRET_OUT\" value) || die \"First license secret response invalid.\"\r\nfetch_keyvault_secret \"$GHES_LICENSE_PART2_SECRET_NAME\"\r\nLICENSE_PART2=$(get_json_string \"$SECRET_OUT\" value) || die \"Second license secret response invalid.\"\r\nGHES_LICENSE_B64=\"${LICENSE_PART1}${LICENSE_PART2}\"\r\nunset LICENSE_PART1 LICENSE_PART2\r\nfetch_keyvault_secret \"$GHES_MGMT_PASSWORD_SECRET_NAME\"\r\nGHES_MGMT_PASSWORD=$(get_json_string \"$SECRET_OUT\" value) || die \"Management password secret response invalid.\"\r\nif [[ \"$GHES_CONFIGURE_LDAP\" == \"true\" ]]; then\r\n    fetch_keyvault_secret \"$GHES_LDAP_BIND_PASSWORD_SECRET_NAME\"\r\n    jq -es 'select(length == 1) | .[0].value |\r\n        select(type == \"string\" and length > 0) | test(\"[\\r\\n]\") | not' \\\r\n        \"$SECRET_OUT\" >/dev/null 2>&1 \\\r\n        || die \"LDAP bind password secret must be a single nonempty string without CR/LF characters.\"\r\n    GHES_LDAP_BIND_PASSWORD=$(get_json_string \"$SECRET_OUT\" value) || die \"LDAP password secret response invalid.\"\r\nfi\r\nif [[ \"$GHES_CONFIGURE_TLS\" == \"true\" ]]; then\r\n    fetch_keyvault_secret \"$GHES_TLS_CERT_SECRET_NAME\"\r\n    GHES_TLS_CERT_B64=$(get_json_string \"$SECRET_OUT\" value) || die \"TLS certificate secret response invalid.\"\r\n    fetch_keyvault_secret \"$GHES_TLS_KEY_SECRET_NAME\"\r\n    GHES_TLS_KEY_B64=$(get_json_string \"$SECRET_OUT\" value) || die \"TLS key secret response invalid.\"\r\n    if [[ \"$GHES_INSTALL_TLS_CA\" == \"true\" ]]; then\r\n        fetch_keyvault_secret \"$GHES_TLS_CA_SECRET_NAME\"\r\n        GHES_TLS_CA_B64=$(get_json_string \"$SECRET_OUT\" value) || die \"TLS CA secret response invalid.\"\r\n    fi\r\nfi\r\nrm -f \"$SECRET_OUT\" \"$HIMDS_HEADERS\" || die \"Could not remove Key Vault authentication/secret response files.\"\r\nunset ACCESS_TOKEN\r\n# ---- End Key Vault input adapter --------------------------------------------\r\n\r\n[[ -n \"$GHES_MGMT_PASSWORD\" ]] || die \"GHES_MGMT_PASSWORD is required (Key Vault secret).\"\r\n[[ -n \"$GHES_LICENSE_B64\" ]]   || die \"GHES_LICENSE_B64 is required (Key Vault secrets).\"\r\n\r\nSUBDOM=\"$(lc \"$GHES_SUBDOMAIN_ISOLATION\")\"; [[ \"$SUBDOM\" == \"true\"   || \"$SUBDOM\" == \"false\" ]]   || SUBDOM=\"false\"\r\nSIGNUP=\"$(lc \"$GHES_SIGNUP_ENABLED\")\";      [[ \"$SIGNUP\" == \"true\"   || \"$SIGNUP\" == \"false\" ]]   || SIGNUP=\"false\"\r\nPUBPAGES=\"$(lc \"$GHES_PUBLIC_PAGES\")\";      [[ \"$PUBPAGES\" == \"true\" || \"$PUBPAGES\" == \"false\" ]] || PUBPAGES=\"false\"\r\nPORT=\"$GHES_MANAGE_PORT\"\r\nBASE=\"https://127.0.0.1:${PORT}\"\r\n\r\n# LDAP is enabled when the host/base/bind are supplied. Validate the full set together so a partial\r\n# configuration fails fast instead of half-applying auth settings.\r\nLDAP_ENABLED=false\r\nLMETHOD=\"SSL\"\r\nif [[ -n \"$GHES_LDAP_HOST\" || -n \"$GHES_LDAP_BASE\" || -n \"$GHES_LDAP_BIND_DN\" || -n \"$GHES_LDAP_USER_GROUPS\" ]]; then\r\n    [[ -n \"$GHES_LDAP_HOST\" ]]          || die \"GHES_LDAP_HOST is required to configure LDAP.\"\r\n    [[ -n \"$GHES_LDAP_BASE\" ]]          || die \"GHES_LDAP_BASE (base DN) is required to configure LDAP.\"\r\n    [[ -n \"$GHES_LDAP_BIND_DN\" ]]       || die \"GHES_LDAP_BIND_DN is required to configure LDAP.\"\r\n    [[ -n \"$GHES_LDAP_BIND_PASSWORD\" ]] || die \"GHES_LDAP_BIND_PASSWORD is required to configure LDAP (Key Vault secret).\"\r\n    [[ -n \"$GHES_LDAP_USER_GROUPS\" ]]   || die \"GHES_LDAP_USER_GROUPS is required to configure LDAP.\"\r\n    LMETHOD=\"$GHES_LDAP_METHOD\"; [[ \"$LMETHOD\" == \"Plain\" || \"$LMETHOD\" == \"SSL\" ]] || LMETHOD=\"SSL\"\r\n    if [[ \"$GHES_LDAP_PORT\" =~ ^[0-9]+$ ]]; then\r\n        GHES_LDAP_PORT=\"$GHES_LDAP_PORT\"\r\n    elif [[ \"$LMETHOD\" == \"SSL\" ]]; then\r\n        GHES_LDAP_PORT=636\r\n    else\r\n        GHES_LDAP_PORT=389\r\n    fi\r\n    LDAP_ENABLED=true\r\nfi\r\n\r\n# TLS is enabled when both the cert and key are supplied. Validate together so a partial config fails\r\n# fast instead of installing half a cert. The CA is independently optional.\r\nTLS_ENABLED=false\r\nif [[ -n \"$GHES_TLS_CERT_B64\" || -n \"$GHES_TLS_KEY_B64\" ]]; then\r\n    [[ -n \"$GHES_TLS_CERT_B64\" ]] || die \"GHES_TLS_KEY_B64 was supplied without GHES_TLS_CERT_B64 (both are required to install a TLS cert).\"\r\n    [[ -n \"$GHES_TLS_KEY_B64\" ]]  || die \"GHES_TLS_CERT_B64 was supplied without GHES_TLS_KEY_B64 (both are required; the key is a Key Vault secret).\"\r\n    TLS_ENABLED=true\r\nfi\r\n\r\nif [[ -n \"$GHES_SSH_PUBLIC_KEY\" && -n \"$GHES_SSH_PUBLIC_KEY_B64\" ]]; then\r\n    die \"Specify only one of GHES_SSH_PUBLIC_KEY or GHES_SSH_PUBLIC_KEY_B64.\"\r\nfi\r\n\r\nif [[ -n \"$GHES_SSH_PUBLIC_KEY_B64\" ]]; then\r\n    GHES_SSH_PUBLIC_KEY=\"$(printf '%s' \"$GHES_SSH_PUBLIC_KEY_B64\" | tr -d '[:space:]' | base64 -d 2>/dev/null)\" \\\r\n        || die \"failed to base64-decode GHES_SSH_PUBLIC_KEY_B64.\"\r\nfi\r\n\r\nGHES_SSH_PUBLIC_KEY=\"${GHES_SSH_PUBLIC_KEY//$'\\r'/}\"\r\nGHES_SSH_PUBLIC_KEY=\"${GHES_SSH_PUBLIC_KEY//$'\\n'/}\"\r\n\r\nlog \"hostname=${GHES_HOSTNAME} port=${PORT} subdomain_isolation=${SUBDOM} signup_enabled=${SIGNUP} public_pages=${PUBPAGES} ldap=${LDAP_ENABLED} tls=${TLS_ENABLED}\"\r\n\r\n# Decode the license (strip any whitespace/newlines first), lock it down.\r\nprintf '%s' \"$GHES_LICENSE_B64\" | tr -d '[:space:]' | base64 -d > \"$LIC_FILE\" 2>/dev/null \\\r\n    || die \"failed to base64-decode GHES_LICENSE_B64.\"\r\n[[ -s \"$LIC_FILE\" ]] || die \"decoded license file is empty.\"\r\nchmod 600 \"$LIC_FILE\" || die \"could not protect license file.\"\r\n\r\n# Stage the management-console password in a 0600 temp file so it never appears on any process\r\n# command line (/proc/<pid>/cmdline is world-readable); curl reads it from the file / a stdin config.\r\nprintf '%s' \"$GHES_MGMT_PASSWORD\" > \"$PW_FILE\" || die \"could not write management-console password file.\"\r\nchmod 600 \"$PW_FILE\" || die \"could not protect management-console password file.\"\r\n\r\n# Emit a curl config (on stdin, via `curl -K -`) carrying the Basic-auth credential, so it stays\r\n# off argv. Backslash/quote are escaped for curl's quoted-value syntax.\r\nauth_config() {\r\n    local esc=${GHES_MGMT_PASSWORD//\\\\/\\\\\\\\}\r\n    esc=${esc//\\\"/\\\\\\\"}\r\n    printf 'user = \"api_key:%s\"\\n' \"$esc\"\r\n}\r\n\r\n# ---- Helpers ----------------------------------------------------------------\r\n# GET the settings endpoint; prints the HTTP code. 200 => Manage API is answering.\r\nmanage_api_code() {\r\n    auth_config | curl -K - -k -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 \\\r\n        \"${BASE}/manage/v1/config/settings\" 2>/dev/null || echo 000\r\n}\r\n\r\napply_in_progress() { pgrep -f 'ghe-config-apply' >/dev/null 2>&1; }\r\n\r\nsettings_json_compact() {\r\n    jq -ecs 'select(length == 1) | .[0] | select(type == \"object\")' \"$SETTINGS_OUT\" 2>/dev/null\r\n}\r\n\r\nwait_apply_idle() {\r\n    local deadline\r\n    deadline=$(( $(date +%s) + GHES_APPLY_IDLE_TIMEOUT_SEC ))\r\n    while (( $(date +%s) < deadline )); do\r\n        if ! apply_in_progress; then\r\n            return 0\r\n        fi\r\n        sleep 5\r\n    done\r\n    return 1\r\n}\r\n\r\n# ---- 1) First-boot init: upload license + set management-console password ----\r\ninit_ghes() {\r\n    local code\r\n    log \"initializing via ${BASE}/manage/v1/config/init\"\r\n    code=$(curl -k -sS -o \"$INIT_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 120 \\\r\n        -X POST -F \"license=@${LIC_FILE}\" -F \"password=<${PW_FILE}\" \\\r\n        \"${BASE}/manage/v1/config/init\" 2>/dev/null || echo 000)\r\n    case \"$code\" in\r\n        202) log \"init accepted (HTTP 202).\"; return 0 ;;\r\n        400) if grep -qiE 'password[[:space:]]+already[[:space:]]+set' \"$INIT_OUT\" 2>/dev/null; then\r\n                 log \"instance already initialized (password already set) - continuing.\"; return 0\r\n             fi ;;\r\n    esac\r\n    log \"manage init returned HTTP ${code}; trying legacy /setup/api/start.\"\r\n    code=$(curl -k -sS -o \"$INIT_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 120 \\\r\n        -X POST -F \"license=@${LIC_FILE}\" -F \"password=<${PW_FILE}\" \\\r\n        \"${BASE}/setup/api/start\" 2>/dev/null || echo 000)\r\n    case \"$code\" in\r\n        200|201|202) log \"legacy init accepted (HTTP ${code}).\"; return 0 ;;\r\n        400) if grep -qiE 'password[[:space:]]+already[[:space:]]+set' \"$INIT_OUT\" 2>/dev/null; then\r\n                 log \"instance already initialized - continuing.\"; return 0\r\n             fi ;;\r\n    esac\r\n    log \"init failed (HTTP ${code}); response body suppressed.\"\r\n    return 1\r\n}\r\n\r\n# ---- 2) Wait for the initial (init-triggered) apply to settle ---------------\r\nwait_ready() {\r\n    local deadline code\r\n    deadline=$(( $(date +%s) + GHES_READY_TIMEOUT_MIN * 60 ))\r\n    log \"waiting up to ${GHES_READY_TIMEOUT_MIN}m for Manage API + initial apply to settle.\"\r\n    while (( $(date +%s) < deadline )); do\r\n        code=$(manage_api_code)\r\n        if [[ \"$code\" == \"200\" ]] && ! apply_in_progress; then\r\n            log \"Manage API ready (HTTP 200) and no apply in progress.\"\r\n            return 0\r\n        fi\r\n        log \"not ready yet (manage_api=${code}, apply_running=$(apply_in_progress && echo yes || echo no)); retrying in 30s.\"\r\n        sleep 30\r\n    done\r\n    return 1\r\n}\r\n\r\n# ---- 3) Stage core settings via the Manage API ------------------------------\r\nstage_settings() {\r\n    local body code ldap_json\r\n    if [[ \"$LDAP_ENABLED\" == \"true\" ]]; then\r\n        ldap_json=$(build_ldap_json) || die \"could not serialize LDAP settings.\"\r\n        body=$(printf '{\"github_hostname\":\"%s\",\"subdomain_isolation\":%s,\"signup_enabled\":%s,\"public_pages\":%s,\"auth_mode\":\"ldap\",\"ldap\":%s}' \\\r\n            \"$GHES_HOSTNAME\" \"$SUBDOM\" \"$SIGNUP\" \"$PUBPAGES\" \"$ldap_json\") \\\r\n            || die \"could not build settings request.\"\r\n    else\r\n        body=$(printf '{\"github_hostname\":\"%s\",\"subdomain_isolation\":%s,\"signup_enabled\":%s,\"public_pages\":%s}' \\\r\n            \"$GHES_HOSTNAME\" \"$SUBDOM\" \"$SIGNUP\" \"$PUBPAGES\") \\\r\n            || die \"could not build settings request.\"\r\n    fi\r\n    log \"staging settings via PUT ${BASE}/manage/v1/config/settings$([[ \"$LDAP_ENABLED\" == \"true\" ]] && printf ' (auth_mode=ldap, host=%s:%s)' \"$GHES_LDAP_HOST\" \"$GHES_LDAP_PORT\")\"\r\n    if ! code=$(auth_config | curl -K - -k -sS -o \"$SETTINGS_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 120 \\\r\n        -H 'Content-Type: application/json' \\\r\n        -X PUT --data-binary @<(printf '%s' \"$body\") \"${BASE}/manage/v1/config/settings\" 2>/dev/null); then\r\n        die \"settings PUT failed: transport or local I/O error.\"\r\n    fi\r\n    if [[ \"$code\" =~ ^2[0-9]{2}$ ]]; then\r\n        log \"settings staged (HTTP ${code}).\"\r\n        return 0\r\n    fi\r\n    log \"settings response body suppressed.\"\r\n    die \"settings PUT failed (HTTP ${code}).\"\r\n}\r\n\r\n# ---- 4) Apply configuration on-box (canonical, runs as root) ----------------\r\napply_config() {\r\n    local phase logf rc pid last_line total_lines\r\n    phase=\"${1:-apply}\"\r\n    logf=\"/data/user/common/ghe-config-apply.$(date -u +%Y%m%d%H%M%S).log\"\r\n    last_line=0\r\n    log \"running ghe-config-apply for '${phase}' (timeout ${GHES_APPLY_TIMEOUT_MIN}m); log: ${logf}\"\r\n    timeout \"${GHES_APPLY_TIMEOUT_MIN}m\" ghe-config-apply >\"$logf\" 2>&1 &\r\n    pid=$!\r\n\r\n    while kill -0 \"$pid\" 2>/dev/null; do\r\n        if [[ -f \"$logf\" ]]; then\r\n            total_lines=$(wc -l < \"$logf\" 2>/dev/null || echo 0)\r\n            if (( total_lines > last_line )); then\r\n                log \"${phase}: apply progress available in protected on-box log.\"\r\n                last_line=$total_lines\r\n            fi\r\n        fi\r\n        sleep \"$GHES_APPLY_POLL_SEC\"\r\n    done\r\n\r\n    wait \"$pid\"; rc=$?\r\n\r\n    if [[ -f \"$logf\" ]]; then\r\n        total_lines=$(wc -l < \"$logf\" 2>/dev/null || echo 0)\r\n        if (( total_lines > last_line )); then\r\n            log \"${phase}: apply progress available in protected on-box log.\"\r\n        fi\r\n    fi\r\n\r\n    if ! wait_apply_idle; then\r\n        die \"ghe-config-apply for '${phase}' exited, but appliance still reports a running apply process after ${GHES_APPLY_IDLE_TIMEOUT_SEC}s.\"\r\n    fi\r\n\r\n    log \"ghe-config-apply exit code: ${rc}\"\r\n    log \"Apply log retained on-box (${phase}): ${logf}; contents suppressed.\"\r\n    if [[ \"$rc\" == \"124\" ]]; then\r\n        die \"ghe-config-apply for '${phase}' timed out after ${GHES_APPLY_TIMEOUT_MIN} minutes.\"\r\n    fi\r\n    return \"$rc\"\r\n}\r\n\r\nconfirm_settings() {\r\n    local context code compact\r\n    context=\"${1:-current state}\"\r\n\r\n    if ! code=$(auth_config | curl -K - -k -sS -o \"$SETTINGS_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 60 \\\r\n        \"${BASE}/manage/v1/config/settings\" 2>/dev/null); then\r\n        die \"failed to fetch settings during '${context}': transport or local I/O error.\"\r\n    fi\r\n    [[ \"$code\" =~ ^2[0-9]{2}$ ]] || die \"failed to fetch settings during '${context}' (HTTP ${code}).\"\r\n\r\n    compact=\"$(settings_json_compact)\" \\\r\n        || die \"settings verification failed (${context}): expected one valid JSON object.\"\r\n\r\n    printf '%s' \"$compact\" | jq -e --arg expected \"$GHES_HOSTNAME\" \\\r\n        '.github_hostname == $expected' >/dev/null 2>&1 \\\r\n        || die \"settings verification failed (${context}): github_hostname is not '${GHES_HOSTNAME}'.\"\r\n    printf '%s' \"$compact\" | jq -e --argjson expected \"$SUBDOM\" \\\r\n        '.subdomain_isolation == $expected' >/dev/null 2>&1 \\\r\n        || die \"settings verification failed (${context}): subdomain_isolation is not '${SUBDOM}'.\"\r\n    printf '%s' \"$compact\" | jq -e --argjson expected \"$SIGNUP\" \\\r\n        '.signup_enabled == $expected' >/dev/null 2>&1 \\\r\n        || die \"settings verification failed (${context}): signup_enabled is not '${SIGNUP}'.\"\r\n    printf '%s' \"$compact\" | jq -e --argjson expected \"$PUBPAGES\" \\\r\n        '.public_pages == $expected' >/dev/null 2>&1 \\\r\n        || die \"settings verification failed (${context}): public_pages is not '${PUBPAGES}'.\"\r\n\r\n    if [[ \"$LDAP_ENABLED\" == \"true\" ]]; then\r\n        printf '%s' \"$compact\" | jq -e '.auth_mode == \"ldap\"' >/dev/null 2>&1 \\\r\n            || die \"settings verification failed (${context}): auth_mode is not ldap.\"\r\n        printf '%s' \"$compact\" | jq -e --arg expected \"$GHES_LDAP_HOST\" \\\r\n            '.ldap.host == $expected' >/dev/null 2>&1 \\\r\n            || die \"settings verification failed (${context}): LDAP host not persisted.\"\r\n        printf '%s' \"$compact\" | jq -e --argjson expected \"$GHES_LDAP_PORT\" \\\r\n            '.ldap.port == $expected' >/dev/null 2>&1 \\\r\n            || die \"settings verification failed (${context}): LDAP port not persisted.\"\r\n        printf '%s' \"$compact\" | jq -e --arg expected \"$LMETHOD\" \\\r\n            '.ldap.method == $expected' >/dev/null 2>&1 \\\r\n            || die \"settings verification failed (${context}): LDAP method not persisted.\"\r\n    fi\r\n\r\n    log \"settings verification passed (${context}).\"\r\n}\r\n\r\nconfigure_ssh() {\r\n    local body code key_core escaped_key\r\n    [[ -n \"$GHES_SSH_PUBLIC_KEY\" ]] || { log \"SSH: GHES_SSH_PUBLIC_KEY[_B64] not supplied - skipping SSH key upload.\"; return 0; }\r\n\r\n    key_core=\"$(printf '%s' \"$GHES_SSH_PUBLIC_KEY\" | awk '{print $1\" \"$2}')\"\r\n    [[ \"$key_core\" =~ ^[^[:space:]]+[[:space:]][A-Za-z0-9+/=]+$ ]] || die \"SSH: GHES_SSH_PUBLIC_KEY must be OpenSSH format '<type> <base64> [comment]'.\"\r\n\r\n    escaped_key=$(json_escape \"$GHES_SSH_PUBLIC_KEY\") || die \"SSH: could not serialize public key.\"\r\n    body=$(printf '{\"key\":\"%s\"}' \"$escaped_key\") || die \"SSH: could not build key-upload request.\"\r\n    log \"SSH: uploading supplied public key via POST ${BASE}/manage/v1/access/ssh.\"\r\n    if ! code=$(auth_config | curl -K - -k -sS -o \"$SSH_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 120 \\\r\n        -H 'Content-Type: application/json' \\\r\n        -X POST --data \"$body\" \"${BASE}/manage/v1/access/ssh\" 2>/dev/null); then\r\n        die \"SSH key upload failed: transport or local I/O error.\"\r\n    fi\r\n    [[ \"$code\" =~ ^2[0-9]{2}$ ]] || die \"SSH key upload failed (HTTP ${code}).\"\r\n\r\n    if ! code=$(auth_config | curl -K - -k -sS -o \"$SSH_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 60 \\\r\n        \"${BASE}/manage/v1/access/ssh\" 2>/dev/null); then\r\n        die \"SSH key verification GET failed: transport or local I/O error.\"\r\n    fi\r\n    [[ \"$code\" =~ ^2[0-9]{2}$ ]] || die \"SSH key verification GET failed (HTTP ${code}).\"\r\n    grep -Fq \"$key_core\" \"$SSH_OUT\" || die \"SSH key upload verification failed: key not present in GHES authorized key list.\"\r\n    log \"SSH: public key is present in GHES authorized SSH keys.\"\r\n}\r\n\r\ndisable_cloud_init() {\r\n    log \"cloud-init: creating /etc/cloud/cloud-init.disabled.\"\r\n    touch /etc/cloud/cloud-init.disabled || die \"cloud-init: failed to create /etc/cloud/cloud-init.disabled.\"\r\n    [[ -f /etc/cloud/cloud-init.disabled ]] || die \"cloud-init: disable marker file was not created.\"\r\n    log \"cloud-init: disable marker file present.\"\r\n}\r\n\r\nverify_tls_certificate() {\r\n    [[ \"$TLS_ENABLED\" == \"true\" ]] || return 0\r\n    local expected served deadline remaining attempt_timeout delay last_error\r\n    expected=$(openssl x509 -in \"$CERT_FILE\" -noout -fingerprint -sha256 2>/dev/null) \\\r\n        || die \"TLS verification failed: could not read or parse the supplied leaf certificate.\"\r\n    [[ -n \"$expected\" ]] || die \"TLS verification failed: supplied leaf fingerprint is empty.\"\r\n    log \"TLS: verifying supplied leaf certificate against local HTTPS (up to 300s).\"\r\n    deadline=$((SECONDS + 300))\r\n    last_error=\"HTTPS was not available.\"\r\n    while (( SECONDS < deadline )); do\r\n        remaining=$((deadline - SECONDS))\r\n        (( remaining > 0 )) || break\r\n        attempt_timeout=$((remaining < 10 ? remaining : 10))\r\n        # Reuse the protected response file; do not expose handshake/certificate output.\r\n        if timeout --signal=KILL \"${attempt_timeout}s\" openssl s_client \\\r\n            -connect 127.0.0.1:443 -servername \"$GHES_HOSTNAME\" -showcerts \\\r\n            </dev/null >\"$SETTINGS_OUT\" 2>/dev/null \\\r\n            && served=$(openssl x509 -in \"$SETTINGS_OUT\" -noout -fingerprint -sha256 2>/dev/null); then\r\n            if [[ \"$served\" == \"$expected\" ]] && (( SECONDS <= deadline )); then\r\n                log \"TLS: HTTPS serves the supplied leaf certificate.\"\r\n                return 0\r\n            fi\r\n            last_error=\"HTTPS served a different leaf certificate.\"\r\n        else\r\n            last_error=\"HTTPS connection, handshake, or served-certificate read failed.\"\r\n        fi\r\n        remaining=$((deadline - SECONDS))\r\n        if (( remaining > 0 )); then\r\n            delay=$((remaining < 5 ? remaining : 5))\r\n            sleep \"$delay\"\r\n        fi\r\n    done\r\n    die \"TLS verification failed after 300s: ${last_error}\"\r\n}\r\n\r\nrun_config_checks() {\r\n    if command -v ghe-config-check >/dev/null 2>&1; then\r\n        log \"running ghe-config-check --error-checks-only.\"\r\n        ghe-config-check --error-checks-only || die \"ghe-config-check reported blocking errors.\"\r\n    else\r\n        log \"ghe-config-check not found; skipping config-check validation.\"\r\n    fi\r\n}\r\n\r\n# ---- 5) On-box endpoint self-verify (post-apply health) ---------------------\r\n# Confirms the appliance is serving, from the box itself, using curl against localhost with the\r\n# real vhost Host header. Non-fatal by default (apply already succeeded); set GHES_VERIFY_STRICT\r\n# to fail the Run Command on a bad result.\r\nverify_endpoints() {\r\n    [[ \"$(lc \"$GHES_VERIFY\")\" == \"true\" ]] || { log \"endpoint self-verify skipped (GHES_VERIFY=false).\"; return 0; }\r\n\r\n    local failures=0\r\n    check_code() {  # $1=desc  $2=url  $3=expected-regex  [extra curl args...]\r\n        local desc=\"$1\" url=\"$2\" expected=\"$3\"; shift 3\r\n        local code\r\n        code=$(curl -k -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 \"$@\" \"$url\" 2>/dev/null || echo 000)\r\n        if [[ \"$code\" =~ ^($expected)$ ]]; then\r\n            log \"verify PASS: ${desc} (HTTP ${code})\"\r\n        else\r\n            log \"verify FAIL: ${desc} (expected ${expected}, got ${code})\"\r\n            failures=$((failures + 1))\r\n        fi\r\n    }\r\n\r\n    log \"verifying appliance endpoints (Host: ${GHES_HOSTNAME}).\"\r\n    check_code \"web root serves a redirect\"     \"https://127.0.0.1/\"             '301|302' -H \"Host: ${GHES_HOSTNAME}\"\r\n    # /login is 200 (sign-in form) on a configured instance, or 302 when a fresh instance redirects\r\n    # to /join (first-admin) or an SSO instance redirects to its IdP - all healthy/serving.\r\n    check_code \"login page reachable\"           \"https://127.0.0.1/login\"        '200|301|302' -H \"Host: ${GHES_HOSTNAME}\"\r\n    check_code \"manage API requires auth\"       \"${BASE}/manage/v1/config/apply\" '401'\r\n\r\n    if (( failures > 0 )); then\r\n        if [[ \"$(lc \"$GHES_VERIFY_STRICT\")\" == \"true\" ]]; then\r\n            die \"endpoint self-verify failed (${failures} check(s)) and GHES_VERIFY_STRICT=true.\"\r\n        fi\r\n        log \"WARNING: endpoint self-verify reported ${failures} failure(s) (non-fatal; set GHES_VERIFY_STRICT=true to fail).\"\r\n    else\r\n        log \"endpoint self-verify: all checks passed.\"\r\n    fi\r\n    return 0\r\n}\r\n\r\n# ---- 3b) Optional: install a BYO TLS certificate -----------------------------------------------\r\n# Decodes the supplied cert/key (and optional CA), validates PEM markers, and stages them with the\r\n# appliance's native ghe-ssl-certificate-setup (falls back to writing the configured cert/key paths\r\n# directly). The orchestrator runs this before the final apply so those changes are activated there.\r\nconfigure_tls() {\r\n    [[ \"$TLS_ENABLED\" == \"true\" ]] || { log \"TLS: no cert supplied (GHES_TLS_CERT_B64 empty) - keeping the appliance self-signed cert.\"; return 0; }\r\n\r\n    printf '%s' \"$GHES_TLS_CERT_B64\" | tr -d '[:space:]' | base64 -d > \"$CERT_FILE\" 2>/dev/null \\\r\n        || die \"failed to base64-decode GHES_TLS_CERT_B64.\"\r\n    printf '%s' \"$GHES_TLS_KEY_B64\"  | tr -d '[:space:]' | base64 -d > \"$KEY_FILE\"  2>/dev/null \\\r\n        || die \"failed to base64-decode GHES_TLS_KEY_B64.\"\r\n    chmod 600 \"$CERT_FILE\" \"$KEY_FILE\" || die \"TLS: failed to protect decoded certificate/key files.\"\r\n    [[ -s \"$CERT_FILE\" ]] || die \"decoded TLS cert is empty.\"\r\n    [[ -s \"$KEY_FILE\" ]]  || die \"decoded TLS key is empty.\"\r\n    grep -q 'BEGIN CERTIFICATE' \"$CERT_FILE\"      || die \"GHES_TLS_CERT_B64 is not a PEM certificate (no 'BEGIN CERTIFICATE').\"\r\n    grep -qE 'BEGIN (RSA |EC )?PRIVATE KEY' \"$KEY_FILE\" || die \"GHES_TLS_KEY_B64 is not a PEM private key.\"\r\n\r\n    # ghe-ssl-certificate-setup reads a combined cert+key on stdin.\r\n    cat \"$CERT_FILE\" \"$KEY_FILE\" > \"$COMBINED_FILE\" || die \"TLS: failed to create combined certificate/key PEM.\"\r\n    chmod 600 \"$COMBINED_FILE\" || die \"TLS: failed to protect combined certificate/key PEM.\"\r\n\r\n    log \"TLS: installing supplied certificate (subdomain isolation needs a *.<host> wildcard SAN).\"\r\n    if command -v ghe-ssl-certificate-setup >/dev/null 2>&1; then\r\n        ghe-ssl-certificate-setup -v < \"$COMBINED_FILE\" >\"$SETTINGS_OUT\" 2>&1 || die \"ghe-ssl-certificate-setup failed; output suppressed.\"\r\n    elif [[ -x /usr/local/share/enterprise/ghe-ssl-certificate-setup ]]; then\r\n        /usr/local/share/enterprise/ghe-ssl-certificate-setup -v < \"$COMBINED_FILE\" >\"$SETTINGS_OUT\" 2>&1 || die \"ghe-ssl-certificate-setup failed; output suppressed.\"\r\n    else\r\n        log \"TLS: ghe-ssl-certificate-setup not found; writing ${GHES_TLS_CERT_PATH} + ${GHES_TLS_KEY_PATH} directly.\"\r\n        mkdir -p \"$(dirname \"$GHES_TLS_CERT_PATH\")\" \"$(dirname \"$GHES_TLS_KEY_PATH\")\" \\\r\n            || die \"TLS: failed to create certificate/key directories.\"\r\n        if [[ -f \"$GHES_TLS_CERT_PATH\" ]]; then\r\n            cp -f \"$GHES_TLS_CERT_PATH\" \"${GHES_TLS_CERT_PATH}.$(date -u +%Y%m%d%H%M%S).bak\" \\\r\n                || die \"TLS: failed to back up existing certificate.\"\r\n        fi\r\n        if [[ -f \"$GHES_TLS_KEY_PATH\" ]]; then\r\n            cp -f \"$GHES_TLS_KEY_PATH\" \"${GHES_TLS_KEY_PATH}.$(date -u +%Y%m%d%H%M%S).bak\" \\\r\n                || die \"TLS: failed to back up existing private key.\"\r\n        fi\r\n        cp -f \"$CERT_FILE\" \"$GHES_TLS_CERT_PATH\" || die \"TLS: failed to copy certificate.\"\r\n        chown root:root \"$GHES_TLS_CERT_PATH\" || die \"TLS: failed to set certificate ownership.\"\r\n        chmod 0644 \"$GHES_TLS_CERT_PATH\" || die \"TLS: failed to set certificate permissions.\"\r\n        cp -f \"$KEY_FILE\" \"$GHES_TLS_KEY_PATH\" || die \"TLS: failed to copy private key.\"\r\n        chown root:root \"$GHES_TLS_KEY_PATH\" || die \"TLS: failed to set private-key ownership.\"\r\n        chmod 0600 \"$GHES_TLS_KEY_PATH\" || die \"TLS: failed to set private-key permissions.\"\r\n    fi\r\n\r\n    if [[ -n \"$GHES_TLS_CA_B64\" ]]; then\r\n        printf '%s' \"$GHES_TLS_CA_B64\" | tr -d '[:space:]' | base64 -d > \"$CA_FILE\" 2>/dev/null || die \"failed to base64-decode GHES_TLS_CA_B64.\"\r\n        if [[ -s \"$CA_FILE\" ]] && grep -q 'BEGIN CERTIFICATE' \"$CA_FILE\"; then\r\n            if command -v ghe-ssl-ca-certificate-install >/dev/null 2>&1; then\r\n                log \"TLS: installing supplied CA/chain via ghe-ssl-ca-certificate-install.\"\r\n                ghe-ssl-ca-certificate-install -c \"$CA_FILE\" >\"$SETTINGS_OUT\" 2>&1 || die \"TLS: CA installation failed; output suppressed.\"\r\n            elif [[ -x /usr/local/share/enterprise/ghe-ssl-ca-certificate-install ]]; then\r\n                /usr/local/share/enterprise/ghe-ssl-ca-certificate-install -c \"$CA_FILE\" >\"$SETTINGS_OUT\" 2>&1 || die \"TLS: CA installation failed; output suppressed.\"\r\n            else\r\n                die \"TLS: CA installer unavailable for the supplied CA.\"\r\n            fi\r\n        else\r\n            die \"TLS: supplied CA did not decode to a nonempty PEM certificate.\"\r\n        fi\r\n    fi\r\n    log \"TLS: certificate staged.\"\r\n    return 0\r\n}\r\n\r\n# ---- Orchestration ----------------------------------------------------------\r\ninit_ghes    || die \"GHES first-boot initialization failed.\"\r\nwait_ready   || die \"GHES Manage API did not become ready within ${GHES_READY_TIMEOUT_MIN}m.\"\r\nstage_settings\r\nconfirm_settings \"after stage_settings\"\r\nconfigure_ssh\r\n\r\nif [[ \"$(lc \"$GHES_SKIP_APPLY\")\" == \"true\" ]]; then\r\n    log \"GHES_SKIP_APPLY=true - settings staged (and SSH key uploaded if provided) but skipping ghe-config-apply.\"\r\n    log \"post-config completed (staged only).\"\r\n    exit 0\r\nfi\r\n\r\nif apply_config \"first apply (settings/ldap/ssh)\"; then\r\n    confirm_settings \"after first apply\"\r\n    configure_tls\r\n    disable_cloud_init\r\n    if ! apply_config \"final apply (tls/cloud-init)\"; then\r\n        die \"final ghe-config-apply reported a non-zero exit; see the apply log above.\"\r\n    fi\r\n    confirm_settings \"after final apply\"\r\n    verify_tls_certificate\r\n    run_config_checks\r\n    verify_endpoints\r\n    log \"post-config completed successfully.\"\r\n    if [[ \"$TLS_ENABLED\" == \"true\" ]]; then\r\n        log \"TLS: supplied certificate installed and activated by config-apply.\"\r\n    else\r\n        log \"TLS: appliance self-signed certificate in use (no cert supplied). Run Enable-TLS or pass GHES_TLS_CERT_B64/KEY_B64 to replace it.\"\r\n    fi\r\n    if [[ \"$LDAP_ENABLED\" == \"true\" ]]; then\r\n        log \"LDAP auth-mode configured (auth_mode=ldap). REMINDER: Active Directory objects and DNS records remain MANUAL.\"\r\n    else\r\n        log \"REMINDER: Active Directory objects, DNS records, and LDAP auth-mode remain MANUAL.\"\r\n    fi\r\n    exit 0\r\nelse\r\n    die \"first ghe-config-apply reported a non-zero exit; see the apply log above.\"\r\nfi\r\n",
+    "uploadScript": "#!/usr/bin/env bash\r\nset -euo pipefail\r\numask 077\r\nscript_file=\"$(mktemp)\"\r\ncleanup() {\r\n  if command -v shred >/dev/null 2>&1; then\r\n    shred -u \"$script_file\" 2>/dev/null || rm -f \"$script_file\"\r\n  else\r\n    rm -f \"$script_file\"\r\n  fi\r\n}\r\ntrap cleanup EXIT\r\nchmod 600 \"$script_file\"\r\nprintf '%s' \"$POST_CONFIG_SCRIPT\" >\"$script_file\"\r\naz storage blob upload \\\r\n  --account-name \"$STORAGE_ACCOUNT_NAME\" \\\r\n  --auth-mode key \\\r\n  --container-name \"$ASSET_CONTAINER_NAME\" \\\r\n  --name \"$SCRIPT_BLOB_NAME\" \\\r\n  --file \"$script_file\" \\\r\n  --overwrite true \\\r\n  --only-show-errors\r\n",
+    "scriptStorageAccountName": "[toLower(format('ghes{0}', take(uniqueString(subscription().id, resourceGroup().id, parameters('VmName')), 20)))]",
+    "scriptContainerName": "scripts",
+    "scriptBlobName": "post-config.sh",
+    "scriptSasRequest": {
+      "canonicalizedResource": "[format('/blob/{0}/{1}/{2}', variables('scriptStorageAccountName'), variables('scriptContainerName'), variables('scriptBlobName'))]",
+      "signedResource": "b",
+      "signedPermission": "r",
+      "signedProtocol": "https",
+      "signedStart": "[dateTimeAdd(parameters('internalBaseTimestamp'), '-PT5M')]",
+      "signedExpiry": "[dateTimeAdd(parameters('internalBaseTimestamp'), 'P1DT15M')]"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "[variables('scriptStorageAccountName')]",
+      "location": "[parameters('Location')]",
+      "kind": "StorageV2",
+      "sku": {
+        "name": "Standard_LRS"
+      },
+      "properties": {
+        "allowBlobPublicAccess": false,
+        "allowSharedKeyAccess": true,
+        "minimumTlsVersion": "TLS1_2",
+        "publicNetworkAccess": "Enabled",
+        "supportsHttpsTrafficOnly": true
+      }
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}', variables('scriptStorageAccountName'), 'default')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}/{2}', variables('scriptStorageAccountName'), 'default', variables('scriptContainerName'))]",
+      "properties": {
+        "publicAccess": "None"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices', variables('scriptStorageAccountName'), 'default')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deploymentScripts",
+      "apiVersion": "2023-08-01",
+      "name": "upload-ghes-post-config",
+      "location": "[parameters('Location')]",
+      "kind": "AzureCLI",
+      "properties": {
+        "azCliVersion": "2.89.1",
+        "environmentVariables": [
+          {
+            "name": "AZURE_STORAGE_KEY",
+            "secureValue": "[listKeys(resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName')), '2023-05-01').keys[0].value]"
+          },
+          {
+            "name": "STORAGE_ACCOUNT_NAME",
+            "value": "[variables('scriptStorageAccountName')]"
+          },
+          {
+            "name": "ASSET_CONTAINER_NAME",
+            "value": "[variables('scriptContainerName')]"
+          },
+          {
+            "name": "SCRIPT_BLOB_NAME",
+            "value": "[variables('scriptBlobName')]"
+          },
+          {
+            "name": "POST_CONFIG_SCRIPT",
+            "value": "[variables('postConfigScript')]"
+          }
+        ],
+        "scriptContent": "[variables('uploadScript')]",
+        "timeout": "PT15M",
+        "cleanupPreference": "Always",
+        "retentionInterval": "P1D",
+        "forceUpdateTag": "[parameters('internalBaseTimestamp')]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('scriptStorageAccountName'), 'default', variables('scriptContainerName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.HybridCompute/machines/runCommands",
+      "apiVersion": "2024-07-10",
+      "name": "[format('{0}/{1}', parameters('VmName'), parameters('RunCommandName'))]",
+      "location": "[parameters('Location')]",
+      "properties": {
+        "asyncExecution": "[parameters('AsyncExecution')]",
+        "timeoutInSeconds": "[mul(add(add(parameters('ReadyTimeoutMinutes'), mul(parameters('ApplyTimeoutMinutes'), 2)), 50), 60)]",
+        "source": {
+          "scriptUri": "[format('{0}{1}/{2}?{3}', reference(resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName')), '2023-05-01').primaryEndpoints.blob, variables('scriptContainerName'), variables('scriptBlobName'), listServiceSas(resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName')), '2023-05-01', variables('scriptSasRequest')).serviceSasToken)]"
+        },
+        "parameters": [
+          {
+            "name": "GHES_HOSTNAME",
+            "value": "[parameters('GithubHostName')]"
+          },
+          {
+            "name": "GHES_SUBDOMAIN_ISOLATION",
+            "value": "[string(parameters('SubdomainIsolation'))]"
+          },
+          {
+            "name": "GHES_SIGNUP_ENABLED",
+            "value": "[string(parameters('SignupEnabled'))]"
+          },
+          {
+            "name": "GHES_PUBLIC_PAGES",
+            "value": "[string(parameters('PublicPages'))]"
+          },
+          {
+            "name": "GHES_MANAGE_PORT",
+            "value": "[string(parameters('ManagePort'))]"
+          },
+          {
+            "name": "GHES_APPLY_TIMEOUT_MIN",
+            "value": "[string(parameters('ApplyTimeoutMinutes'))]"
+          },
+          {
+            "name": "GHES_READY_TIMEOUT_MIN",
+            "value": "[string(parameters('ReadyTimeoutMinutes'))]"
+          },
+          {
+            "name": "GHES_SKIP_APPLY",
+            "value": "[string(parameters('SkipApply'))]"
+          },
+          {
+            "name": "GHES_VERIFY",
+            "value": "[string(parameters('Verify'))]"
+          },
+          {
+            "name": "GHES_VERIFY_STRICT",
+            "value": "[string(parameters('VerifyStrict'))]"
+          },
+          {
+            "name": "GHES_KEYVAULT_URI",
+            "value": "[parameters('KeyVaultUri')]"
+          },
+          {
+            "name": "GHES_LICENSE_PART1_SECRET_NAME",
+            "value": "[parameters('LicenseBase64Part1KeyName')]"
+          },
+          {
+            "name": "GHES_LICENSE_PART2_SECRET_NAME",
+            "value": "[parameters('LicenseBase64Part2KeyName')]"
+          },
+          {
+            "name": "GHES_MGMT_PASSWORD_SECRET_NAME",
+            "value": "[parameters('ManagementConsolePasswordSecretName')]"
+          },
+          {
+            "name": "GHES_LDAP_HOST",
+            "value": "[parameters('LdapHost')]"
+          },
+          {
+            "name": "GHES_LDAP_PORT",
+            "value": "[string(parameters('LdapPort'))]"
+          },
+          {
+            "name": "GHES_LDAP_BASE",
+            "value": "[parameters('LdapBaseDn')]"
+          },
+          {
+            "name": "GHES_LDAP_BIND_DN",
+            "value": "[parameters('LdapBindDn')]"
+          },
+          {
+            "name": "GHES_LDAP_BIND_PASSWORD_SECRET_NAME",
+            "value": "[parameters('LdapBindPasswordSecretName')]"
+          },
+          {
+            "name": "GHES_LDAP_USER_GROUPS",
+            "value": "[parameters('LdapUserGroups')]"
+          },
+          {
+            "name": "GHES_LDAP_ADMIN_GROUP",
+            "value": "[parameters('LdapAdminGroup')]"
+          },
+          {
+            "name": "GHES_LDAP_UID",
+            "value": "[parameters('LdapUid')]"
+          },
+          {
+            "name": "GHES_LDAP_METHOD",
+            "value": "[parameters('LdapMethod')]"
+          },
+          {
+            "name": "GHES_TLS_CERT_SECRET_NAME",
+            "value": "[parameters('TlsCertificateSecretName')]"
+          },
+          {
+            "name": "GHES_TLS_KEY_SECRET_NAME",
+            "value": "[parameters('TlsPrivateKeySecretName')]"
+          },
+          {
+            "name": "GHES_TLS_CA_SECRET_NAME",
+            "value": "[parameters('TlsCaSecretName')]"
+          },
+          {
+            "name": "GHES_INSTALL_TLS_CA",
+            "value": "[string(parameters('InstallTlsCa'))]"
+          },
+          {
+            "name": "GHES_CONFIGURE_LDAP",
+            "value": "[string(parameters('ConfigureLdap'))]"
+          },
+          {
+            "name": "GHES_CONFIGURE_TLS",
+            "value": "[string(parameters('ConfigureTls'))]"
+          },
+          {
+            "name": "GHES_SSH_PUBLIC_KEY",
+            "value": "[parameters('SshPublicKey')]"
+          },
+          {
+            "name": "GHES_APPLY_POLL_SEC",
+            "value": "15"
+          },
+          {
+            "name": "GHES_APPLY_IDLE_TIMEOUT_SEC",
+            "value": "600"
+          }
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('scriptStorageAccountName'), 'default', variables('scriptContainerName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName'))]",
+        "[resourceId('Microsoft.Resources/deploymentScripts', 'upload-ghes-post-config')]"
+      ]
+    }
+  ]
+}

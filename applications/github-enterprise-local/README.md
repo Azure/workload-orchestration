@@ -1,297 +1,251 @@
-# Deploy GitHub Enterprise Server (github-local) on Azure Local
+# Deploy GitHub Enterprise Server on Azure Local
 
-This folder contains everything you need to deploy a **GitHub Enterprise Server (GHES)** instance
-— referred to as **github-local** — onto an **Azure Local** (Azure Stack HCI) cluster using Azure
-**Workload Orchestration** (the `Microsoft.Edge` provider) and a single, consolidated Bicep template.
+Deploy the GHES stack through Azure Workload Orchestration with **one deployment command**:
+`az deployment group create` against `main.bicep`. There is no separate `az ts create`
+or second deployment to run.
 
-You do **not** need to read the Bicep source to deploy. This README gives you the exact commands,
-the order to run them in, and a full description of every parameter.
+## What gets deployed
 
----
+The entry point follows the flow in `ArmTemplates/main.json`:
 
-## 1. What gets deployed
+1. Publish the infrastructure and post-configuration template specs in the deployment resource group.
+2. Write the VM password, Management Console password and two license parts to an **existing Key Vault**.
+   Optional LDAP and TLS secrets are written only when supplied.
+3. Create a Workload Orchestration context, or update the supplied context to include the GHES
+   capability while retaining its location, tags, capabilities and hierarchies. Create the cloud target.
+4. Deploy the infrastructure solution: gallery image, logical network, one data disk, Arc machine
+   with a system-assigned identity, NIC and VM instance. The VM password is retrieved using an
+   ARM Key Vault secret reference rather than stored in the solution configuration.
+5. After the infrastructure solution succeeds, grant the Arc machine identity **Key Vault Secrets User**
+   on the existing vault.
+6. Deploy the post-configuration solution: upload the script to a non-public blob container and run
+   it on the appliance through Azure Arc Run Command. The script fetches secrets using the Arc identity,
+   initializes GHES, configures settings and performs two blocking configuration-apply passes.
+   LDAP, TLS and SSH-key configuration are optional.
 
-The deployment provisions the complete GHES stack in **one** solution deployment:
+These are two **sequenced internal solution deployments**, not two commands for the operator.
+By default the parent deployment waits for post-configuration to finish.
 
-| # | Resource | Purpose |
-|---|----------|---------|
-| 1 | **Gallery image** (`Microsoft.AzureStackHCI/galleryImages`) | The GHES appliance VHDX imported as an Azure Local gallery image. |
-| 2 | **Logical network** (`Microsoft.AzureStackHCI/logicalNetworks`) | Subnet, VLAN, IP pool, gateway route and DNS for the VM. |
-| 3 | **Virtual machine** (Arc machine + NIC + data disks + VM instance) | The GHES appliance VM itself. |
-| 4 | **Key Vault** (`Microsoft.KeyVault/vaults`) | Stores the admin password and management-console password as secrets. |
-| 5 | **Post-config Run Command** | Runs on the appliance to upload the license, set the console password, configure the hostname/settings, and run `ghe-config-apply`. |
+The cluster, its storage container/custom location, the existing Key Vault, AD accounts/groups and
+DNS records are prerequisites; they are not provisioned by this template.
 
-These are packaged as a Workload Orchestration **Cloud Target → Solution Template → Solution
-Deployment** (`main.bicep`), which points at a published **template spec** (`ghes.bicep`)
-that contains the five resources above.
+## Files
 
-> **Auto-resolution:** Networking and infrastructure values (address prefix, VM switch, DNS,
-> gateway, domain FQDN, custom location) are **auto-derived** from the cluster's
-> `deploymentSettings/default` resource. You only need to supply the values that are *not* in
-> deployment settings (like the IP pool `StartIp`/`EndIp`), plus your secrets. Any value you set
-> explicitly always overrides the auto-resolved one.
+| File | Purpose |
+|------|---------|
+| `main.bicep` | Single deployment entry point; publishes template specs and sequences both WO solutions and RBAC. |
+| `main.params.bicepparam` | Editable sample parameters; reads secrets from environment variables. |
+| `BicepTemplates/ghes-all/ghes.bicep`, `vm.bicep` | Infrastructure template-spec source and VM module. |
+| `BicepTemplates/ghes-all/post-config.sh` | On-appliance script, including Key Vault secret retrieval and optional LDAP/TLS setup. |
+| `BicepTemplates/ghes-post-config/` | Post-config template-spec source and script-upload helper. |
+| `BicepTemplates/modules/` | Cross-resource-group Key Vault secret/RBAC and existing-context modules. |
+| `ArmTemplates/ghes-infrastructure.json`, `ghes-post-config.json` | Checked-in template-spec payloads loaded by `main.bicep`; no pre-build needed for deployment. |
+| `ArmTemplates/main.json`, `main.parameters.json` | Original ARM reference and its parameter sample; preserved unchanged. |
+| `Build-Templates.ps1` | Maintainer-only local compilation of the two template-spec payloads after source edits. |
+| `Test-Templates.ps1` | Local compilation, source/artifact parity and deployment dependency/secret-contract checks. |
 
----
+## Prerequisites
 
-## 2. Files in this folder
+- Azure CLI with Bicep tooling installed. Check `az --version` and `az bicep version`;
+  run `az bicep install` if Bicep is missing.
+- An Arc-connected Azure Local cluster with `deploymentSettings/default` and the standard
+  `<clusterName>-customlocation` custom location (or provide `CustomLocationId`).
+- Deploy into the **resource group containing the cluster and custom location**, since cluster
+  deployment settings are resolved there. Set `Location` to the supported Azure location for your environment
+  (the ARM baseline defaults to `eastus`).
+- GHES VHDX already copied to the cluster share, the Azure Local storage-container resource ID,
+  an available static IP pool, and a GHES `.ghl` license.
+- An **existing RBAC-enabled Key Vault** in the same Entra tenant. It can be in another resource
+  group/subscription. Enable **Azure Resource Manager for template deployment**
+  (`enabledForTemplateDeployment`) so ARM can resolve the VM password.
+  The appliance must have network/DNS access to the vault endpoint.
+- Deployment permissions for template specs, WO resources, Azure Local resources, deployment scripts
+  and storage; permission to write secrets and create role assignments on the vault; and permissions
+  for nested deployments in the vault/context resource groups. The identity executing the infrastructure
+  template also needs `Microsoft.KeyVault/vaults/deploy/action` to resolve its secret reference.
+- If the tenant already has a WO context, supply its full resource ID in `existingContextId`
+  and ensure you can update it. Leave this blank only when a new context should be created.
+- Outbound HTTPS from the appliance to Azure Key Vault and the script storage endpoint. The script
+  container disallows anonymous access; script download uses a read-only HTTPS SAS. The ARM baseline's
+  storage shared-key support is retained for script upload/SAS generation.
+- Create GHES DNS records, including wildcard records when subdomain isolation is enabled.
+  Create AD bind accounts/groups before enabling LDAP.
 
-| File | Description |
-|------|-------------|
-| `main.bicep` | **Entry point.** Deploys the Workload Orchestration Cloud Target, Solution Template (+version) and Solution Deployment. This is what you deploy. |
-| `main.params.bicepparam` | Sample parameter file for `main.bicep` (reads secrets from environment variables). |
-| `BicepTemplates/ghes-all/ghes.bicep` | The **template spec** source that actually creates the 5 resources. You publish this once as `ghesspec`. |
-| `BicepTemplates/ghes-all/post-config.sh` | On-box script that configures GHES (license, hostname, apply). Embedded automatically into the template spec. |
+## Deployment steps
 
----
+Run these commands from `applications\github-enterprise-local` in PowerShell.
 
-## 3. Prerequisites
-
-Before you start, make sure you have:
-
-- **Azure CLI** installed, with the Bicep tooling:
-  ```powershell
-  az --version
-  az bicep install
-  ```
-- **Permissions** to create resources in the target subscription/resource group and to publish
-  a template spec.
-- An **Azure Local cluster** that is Arc-connected and has a `deploymentSettings/default`
-  resource (this is what enables auto-resolution).
-- The **GHES appliance VHDX** already copied to a cluster storage share (e.g.
-  `C:\ClusterStorage\<share>\<github-enterprise-image>.vhdx`).
-- A **storage path (container) resource ID** on the cluster where the image/VM config will live.
-- Your **GHES license file** (`.ghl`).
-- The Workload Orchestration **context ID** for your environment (a `Microsoft.Edge/contexts` resource ID).
-
----
-
-## 4. Step-by-step deployment
-
-### Step 0 — Sign in and select your subscription
+### 1. Sign in and select the target subscription
 
 ```powershell
 az login
-az account set --subscription "<your-subscription-id>"
+az account set --subscription "<cluster-subscription-id>"
 ```
 
-### Step 1 — Prepare your secrets
+The deployment resource group must already exist and contain the Azure Local cluster.
 
-The sample `main.params.bicepparam` reads secrets from **environment variables** so they are
-never written to disk. Set them in your PowerShell session:
+### 2. Set secrets in the current PowerShell session
 
 ```powershell
-# GHES license file -> base64 (single line)
 $env:GHES_LICENSE_B64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\your.ghl"))
-
-# VM administrator password
-$env:GHES_ADMIN_PASSWORD = "<strong-admin-password>"
-
-# GHES management-console password
-$env:GHES_MGMT_CONSOLE_PASSWORD = "<strong-mgmt-console-password>"
+$env:GHES_ADMIN_PASSWORD = "<strong-vm-admin-password>"
+$env:GHES_MGMT_CONSOLE_PASSWORD = "<strong-management-console-password>"
 ```
 
-> The `.bicepparam` + environment-variable approach keeps secrets out of source files. Avoid
-> committing any real values for `LicenseBase64`, `AdminPassword`, or `ManagementConsolePassword`.
+The sample parameter file requires these variables. Never commit real passwords, license data or
+TLS private keys. Secret values are passed as secure parameters and stored in Key Vault; WO solution
+configurations contain only the vault reference and secret names.
 
-### Step 2 — Publish the template spec (`ghesspec`)
+For optional LDAP, also set `GHES_LDAP_BIND_PASSWORD`. For optional TLS, set
+`GHES_TLS_CERTIFICATE_B64` and `GHES_TLS_PRIVATE_KEY_B64` together (base64 PEM certificate/full
+chain and unencrypted RSA private key). `GHES_TLS_CA_B64` is optional.
 
-`main.bicep` references a template spec by name/version/resource group. Publish
-`ghes.bicep` **once** as that template spec. The name, version and resource group must match
-the `ghesSpecName`, `ghesSpecVersion`, `subscriptionId` and `resourceGroupName` parameters you
-use in Step 4.
+### 3. Edit `main.params.bicepparam`
 
-```powershell
-az ts create `
-  --name "ghesspec" `
-  --version "1.0.0" `
-  --resource-group "<template-spec-resource-group>" `
-  --location "eastus2" `
-  --template-file ".\BicepTemplates\ghes-all\ghes.bicep"
-```
+Set `Location`, `clusterName`, `LocalSharePath`, `StoragePathId`, `LogicalNetworkName`,
+`StartIp`, `EndIp`, `VmName`, `AdminUsername` and `KeyVaultResourceId`.
+Set `existingContextId` if reusing a context. Review CPU, memory and disk sizing.
 
-> Re-run this command (same name, new `--version`) whenever you change `ghes.bicep`, and
-> bump `ghesSpecVersion` in your parameters accordingly.
+Network prefix, VM switch, DNS, gateway and GHES domain are derived from the cluster's deployment
+settings. Override them through the parameters below when needed; `StartIp`/`EndIp` are always
+operator-supplied. Non-octet-aligned subnet masks require an explicit `AddressPrefix`.
 
-### Step 3 — Edit your parameters
+For LDAP, supply the complete set: `DomainController` (DNS hostname, no scheme/port),
+`LdapBaseDomainName` (distinguished name), `GHESAdminUsername` (bind account UPN or DN),
+`GHESAdminPassword` and `LdapUserGroups`. `LdapAdminGroup` is optional.
+This bind account is separate from the VM administrator and the Management Console password.
+Leave all LDAP inputs empty to skip LDAP.
 
-Open `main.params.bicepparam` and set the values for your environment.
-At minimum, review these (see the full reference in [Section 5](#5-parameter-reference)):
-
-- `subscriptionId`, `resourceGroupName` — where the template spec from Step 2 lives.
-- `contextId` — your Workload Orchestration context resource ID.
-- `clusterName` — your Azure Local cluster name (drives auto-resolution).
-- `StoragePathId` — storage container resource ID on the cluster.
-- `LocalSharePath` — path to the GHES VHDX on the cluster share.
-- `StartIp` / `EndIp` — the workload IP pool (also the VM's static IP = `StartIp`).
-- `KeyVaultName` — a globally unique Key Vault name (3–24 chars).
-
-### Step 4 — Deploy
-
-Deploy `main.bicep` into a resource group of your choice (this is the RG that will hold the
-Workload Orchestration Cloud Target / Solution Template / Solution Deployment resources):
+### 4. Deploy everything with one command
 
 ```powershell
 az deployment group create `
-  --resource-group "<deployment-resource-group>" `
+  --name "main" `
+  --resource-group "<cluster-registration-rg>" `
   --template-file ".\main.bicep" `
   --parameters ".\main.params.bicepparam"
 ```
 
-The deployment **waits** for the on-box configuration to complete by default
-(`AsyncExecution = false`). Depending on `ApplyTimeoutMinutes` and `ReadyTimeoutMinutes` this can
-take a while (the run command timeout is `ReadyTimeoutMinutes + ApplyTimeoutMinutes + 30` minutes).
+**Do not publish template specs manually.** Both specs and their versions are created by this command
+before their solution versions are deployed.
 
-### Step 5 — Verify
+With `AsyncExecution = false` (default), the command waits for Run Command completion.
+Its timeout is `ReadyTimeoutMinutes + (2 * ApplyTimeoutMinutes) + 50` minutes to cover both applies.
+With `AsyncExecution = true`, monitor the Run Command separately.
 
-Check the deployment succeeded:
+### 5. Verify the result
 
 ```powershell
 az deployment group show `
-  --resource-group "<deployment-resource-group>" `
+  --resource-group "<cluster-registration-rg>" `
   --name "main" `
-  --query "properties.provisioningState"
+  --query "{state:properties.provisioningState,outputs:properties.outputs}"
 ```
 
-The template spec (`ghes.bicep`) also emits **resolved outputs** so you can confirm what
-auto-resolution picked (custom location, gateway, address prefix, DNS servers, VM switch, domain
-FQDN, VM name, and the final GHES hostname). Inspect the Solution Deployment resource in the
-portal to review these.
+Outputs include `contextResourceId`, `keyVaultResourceId`, `keyVaultUri`,
+`infrastructureTemplateSpecVersionId`, `postConfigTemplateSpecVersionId`,
+`infrastructureSolutionDeploymentId`, `postConfigSolutionDeploymentId` and `runCommandResourceId`.
+The infrastructure solution's template outputs also expose the resolved network values.
 
-Once the post-config Run Command finishes, browse to your GHES hostname
-(e.g. `https://githubenterpriselocal.<your-domain>`) to complete any remaining setup.
+Browse to `https://githubenterpriselocal.<cluster-domain>`, or the explicit `GithubHostName`.
+Check the two WO solution deployments and Arc Run Command logs if configuration is incomplete.
 
----
+## Parameter reference
 
-## 5. Parameter reference
+### Required environment inputs
 
-Secrets are marked 🔒. Parameters with **auto-resolve** blank-defaults are pulled from the
-cluster `deploymentSettings` when left empty; set them only to override.
+| Parameter | Meaning |
+|-----------|---------|
+| `clusterName` | Azure Local cluster in the deployment resource group. |
+| `LocalSharePath` | Cluster-local source VHDX path; unused when referencing an existing image. |
+| `StoragePathId` | Azure Local storage-container resource ID for image and VM configuration. |
+| `LogicalNetworkName` | Logical network to create. |
+| `StartIp`, `EndIp` | Workload pool; `StartIp` is also the VM's static IP. |
+| `VmName` | Explicit VM and Arc machine name, also used for deferred RBAC and post-config. |
+| `AdminUsername`, `AdminPassword` | VM administrator username and secure password. |
+| `KeyVaultResourceId` | Full resource ID of the existing RBAC-enabled vault in the same tenant. |
+| `GithubManagementConsolePassword` | Secure GHES Management Console password. |
+| `LicenseBase64` | Secure base64-encoded GHES license, split into two Key Vault secrets. |
 
-### 5.1 Workload Orchestration / Edge
+### Sizing, image and networking
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `cloudTargetName` | Yes | — | Name of the Cloud Target resource created for the ARM deployment. |
-| `infraCapabilityName` | Yes | — | Capability name applied to the cloud target and solution template. |
-| `Location` | No | `eastus2` | Azure region for the Workload Orchestration metadata resources. |
-| `contextId` | Yes | — | Resource ID of your `Microsoft.Edge/contexts` context. |
-| `subscriptionId` | Yes | — | Subscription that hosts the published template spec (Step 2). |
-| `resourceGroupName` | Yes | — | Resource group that hosts the published template spec (Step 2). |
-| `ghesSolutionTemplateName` | No | `ghes-solution-template` | Name of the solution template resource. |
-| `ghesSolutionTemplateVersionName` | No | `1.0.0` | Version label of the solution template. |
-| `ghesSpecName` | Yes | — | Name of the published template spec. Must match Step 2 (`ghesspec`). |
-| `ghesSpecVersion` | Yes | — | Version of the published template spec. Must match Step 2 (`1.0.0`). |
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `Location` | `eastus` | Azure location for deployment resources. |
+| `CPU` | `16` | 4, 8, 16 or 32 vCPUs. |
+| `Memory` | `32768` | Memory in MB, 32768-131072. |
+| `DiskSizeGB` | `500` | Size of the single data disk; minimum 500 GB. |
+| `VmImageName`, `CreateImage` | `ghes-image`, `true` | Create the gallery image or reference it. |
+| `ExistingImageResourceId` | Empty | With `CreateImage=false`, defaults to `VmImageName` in the deployment RG. |
+| `CustomLocationId` | Auto-derived | Override the cluster custom location. |
+| `IpAllocationMethod`, `Vlan` | `Static`, `0` | Subnet allocation and VLAN (0-4094). |
+| `AddressPrefix`, `VmSwitchName`, `DefaultGateway`, `DnsServers` | Auto-derived | Explicit values override deployment settings. |
 
-### 5.2 Cluster / auto-resolution
+### Context, publication and versions
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `clusterName` | Yes | — | Azure Local cluster name. Unlocks auto-resolution of networking/infra and the custom location (`<clusterName>-customlocation`). |
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `existingContextId` | Empty | Reuse/update an existing context; otherwise create one. |
+| `contextName`, `contextHierarchyName` | `defaultContext`, `line` | Names used when creating the context or a missing hierarchy. |
+| `cloudTargetName`, `infraCapabilityName` | `cloud-target`, `ghes-infrastructure` | Cloud target and shared capability. |
+| `ghesSpecName`, `ghesPostConfigSpecName` | `ghesspec`, `ghes-postconfig-spec` | Specs automatically published in the deployment RG/subscription. |
+| `ghesSpecVersion`, `ghesPostConfigSpecVersion` | `1.0.0` | Published infrastructure/post-config spec versions. |
+| `ghesSolutionTemplateName`, `ghesPostConfigSolutionTemplateName` | `ghes-solution-template`, `ghes-postconfig-template` | Internal WO solution templates. |
+| `ghesSolutionTemplateVersionName`, `ghesPostConfigSolutionTemplateVersionName` | `1.0.0` | Immutable WO solution-version labels; increment when changing configurations. |
 
-### 5.3 Image
+### Post-configuration and optional integrations
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `VmImageName` | No | `ghes-image` | Name of the gallery image resource. |
-| `CustomLocationId` | No (override) | `''` → derived from `clusterName` | Resource ID of the Azure Local custom location. |
-| `LocalSharePath` | Yes when `CreateImage=true` | `''` | Path to the source GHES VHDX on the cluster share. |
-| `StoragePathId` | Yes | — | Resource ID of the storage container for the image and VM config. |
-| `CreateImage` | No | `true` | `true` = create the gallery image; `false` = reference an existing one. Set `false` on redeploys. |
-| `ExistingImageResourceId` | No | `''` | When `CreateImage=false`: resource ID of an existing image. Blank = image named `VmImageName` in the spec RG. |
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `GithubHostName`, `GithubHostLabel` | Empty, `githubenterpriselocal` | Explicit FQDN or label prepended to the cluster domain. |
+| `SubdomainIsolation`, `SignupEnabled`, `PublicPages` | `false` | GHES feature flags, matching the ARM baseline. |
+| `ManagePort` | `8443` | Appliance Manage API port. |
+| `ApplyTimeoutMinutes`, `ReadyTimeoutMinutes` | `180`, `30` | Per-apply and readiness timeouts. |
+| `SkipApply` | `false` | Only `false` is supported; full configuration is required. |
+| `AsyncExecution`, `RunCommandName` | `false`, `ghes-postconfig` | Wait for configuration and name of the Arc Run Command. |
+| `Verify`, `VerifyStrict` | `true`, `false` | Run health checks; optionally fail on health-check failures. |
+| `DomainController`, `LdapBaseDomainName`, `GHESAdminUsername`, `GHESAdminPassword`, `LdapUserGroups` | Empty | Complete LDAP inputs; the bind password is secure. |
+| `LdapAdminGroup`, `LdapUid`, `LdapMethod` | Empty, `sAMAccountName`, `SSL` | Optional site-admin group, UID attribute and connection method; SSL uses 636, Plain uses 389. |
+| `TlsCertificateBase64`, `TlsPrivateKeyBase64`, `TlsCaBase64` | Empty | Optional secure base64 PEM TLS inputs; cert and key must be supplied together. |
+| `SshPublicKey` | Empty | Optional OpenSSH public key uploaded through the Manage API. |
 
-### 5.4 Logical network
+Secret-name parameters have defaults: `AdminPasswordSecretName=ghes-admin-password`,
+`ManagementConsolePasswordSecretName=ghes-mgmt-console-password`,
+`LicensePart1SecretName=ghl-license-part1`, `LicensePart2SecretName=ghl-license-part2`,
+`LdapBindPasswordSecretName=ghes-ldap-bind-password`, `TlsCertificateSecretName=ghes-tls-certificate`,
+`TlsPrivateKeySecretName=ghes-tls-private-key`, `TlsCaSecretName=ghes-tls-ca`.
+Use a dedicated vault or distinct secret names for multiple instances.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `LogicalNetworkName` | No | `ghes-lnet` | Name of the logical network resource. |
-| `IpAllocationMethod` | No | `Static` | IP allocation method for the subnet. |
-| `AddressPrefix` | No (override) | `''` → derived from deployment settings | Subnet CIDR (e.g. `10.0.0.0/24`). **Required** for non-octet-aligned masks (anything other than /8, /16, /24). |
-| `Vlan` | No | `0` | VLAN ID (0–4094). `0` = untagged. |
-| `VmSwitchName` | No (override) | `''` → derived from deployment settings | Hyper-V virtual switch name. |
-| `StartIp` | Yes | — | Static IP for the GHES VM **and** the start of the workload IP pool. Not in deployment settings. |
-| `EndIp` | Yes | — | End of the workload IP pool. Not in deployment settings. |
-| `DnsServers` | No (override) | `[]` → derived from deployment settings | Array of DNS server IPs. |
-| `DefaultGateway` | No (override) | `''` → derived from deployment settings | Default gateway IP for the subnet. |
+## Redeployment and troubleshooting
 
-### 5.5 Virtual machine
+- Set `CreateImage=false` when reusing an existing gallery image. Leave `ExistingImageResourceId`
+  empty to use `VmImageName` in the deployment RG, or provide the full image ID.
+- WO solution versions are create-only. When changing parameters/configuration, increment **both**
+  solution-template version labels; increment the relevant spec version when changing template code.
+  Run the same single deployment command again.
+- **Context/capability failures:** supply `existingContextId` if the tenant already has a context.
+  Check permissions on its resource group. The deployment includes a short capability-propagation delay.
+- **VM password reference fails:** check the vault ID, `enabledForTemplateDeployment` and
+  `Microsoft.KeyVault/vaults/deploy/action` for the identity executing the infrastructure template.
+- **Post-config cannot read secrets:** check the VM identity's vault role assignment, vault
+  firewall/private-endpoint routing, DNS and RBAC propagation. Secret retrieval includes retries.
+- **Network resolution fails:** deploy into the cluster RG. Override `AddressPrefix` for masks
+  other than /8, /16 or /24; override DNS, switch, gateway or custom location if necessary.
+- **Post-config times out:** increase the readiness/per-apply timeouts, or monitor separately with
+  `AsyncExecution=true`. Inspect the Arc Run Command output for LDAP/TLS validation and apply errors.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `VmName` | No (override) | `''` → `<VmNamePrefix>-1` | Name of the VM / Arc machine. |
-| `VmNamePrefix` | No | `ghes` | Hostname prefix used when `VmName` is blank. |
-| `AdminUsername` | Yes | — | Administrator username for the VM. |
-| `AdminPassword` 🔒 | Yes | — | Administrator password for the VM. Also stored in Key Vault. |
-| `CPU` | No | `16` | Number of virtual processors. |
-| `Memory` | No | `32768` | Memory in MB (default 32 GB). |
-| `NumberDataDisks` | No | `1` | Number of data disks to create/attach. |
-| `DiskSizeGB` | No | `500` | Size of each data disk in GB. |
+## Maintaining the templates
 
-### 5.6 Key Vault
+Deployment uses the checked-in JSON payloads; operators do **not** need to run a build or publish specs.
+After editing Bicep or shell sources, maintainers regenerate the two template-spec payloads locally and run
+the regression checks in PowerShell 7:
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `KeyVaultName` | Yes | — | Key Vault name (3–24 chars, globally unique, alphanumeric + dashes). |
-| `TenantId` | No | Deployment tenant | Entra tenant ID that owns the vault. |
-| `KeyVaultSkuName` | No | `standard` | `standard` or `premium`. |
-| `ManagementConsolePassword` 🔒 | No | `''` | GHES management-console password to seed as a secret and use in post-config. Blank = not seeded here. |
-| `ManagementConsolePasswordSecretName` | No | `ghes-mgmt-console-password` | Secret name for the management-console password. |
-| `AdminPasswordSecretName` | No | `ghes-admin-password` | Secret name for the admin password. |
+```powershell
+.\Build-Templates.ps1
+.\Test-Templates.ps1
+```
 
-### 5.7 Post-configuration
-
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `GithubHostName` | No (override) | `''` → `<GithubHostLabel>.<domainFqdn>` | Full GHES hostname (FQDN). |
-| `GithubHostLabel` | No | `githubenterpriselocal` | Hostname label prepended to the domain FQDN when `GithubHostName` is blank. |
-| `LicenseBase64` 🔒 | Yes | — | Base64 of the GHES `.ghl` license file. |
-| `SubdomainIsolation` | No | `true` | Enable subdomain isolation. |
-| `SignupEnabled` | No | `false` | Allow built-in signups (keep off for AD/LDAP-backed instances). |
-| `PublicPages` | No | `false` | Enable public GitHub Pages. |
-| `ManagePort` | No | `8443` | Manage API port on the appliance. |
-| `ApplyTimeoutMinutes` | No | `120` | Cap (minutes) on the on-box `ghe-config-apply` (10–1440). |
-| `ReadyTimeoutMinutes` | No | `30` | Minutes to wait for the Manage API + initial apply to settle before staging settings (5–240). |
-| `SkipApply` | No | `false` | Stage settings only; skip `ghe-config-apply` (dry run). |
-| `AsyncExecution` | No | `false` | `true` = deployment returns immediately; `false` = waits for post-config to complete. |
-| `RunCommandName` | No | `ghes-postconfig` | Name of the Run Command resource on the appliance. |
-
----
-
-## 6. What the post-config step does
-
-After the VM is created, an Azure Arc **Run Command** executes `post-config.sh` on the appliance
-(as root). It:
-
-1. Uploads the license and sets the management-console password via `POST /manage/v1/config/init`.
-2. Stages core settings (hostname, subdomain isolation, signup, pages) via `PUT /manage/v1/config/settings`.
-3. Runs `ghe-config-apply` on-box (unless `SkipApply=true`).
-4. Performs an on-box self-verify (`curl localhost`) after the apply.
-
-**Kept manual by design (not done by this deployment):** Active Directory objects, DNS records,
-and LDAP auth-mode wiring. Configure those out-of-band before/after this runs.
-
----
-
-## 7. Redeploying against an existing image
-
-On a redeploy where the gallery image already exists, avoid recreating it:
-
-- Set `CreateImage = false`.
-- Either leave `ExistingImageResourceId` blank (it will reference the image named `VmImageName`
-  in the spec resource group) or set it to a specific image resource ID.
-
----
-
-## 8. Troubleshooting
-
-- **Template spec not found:** ensure `ghesSpecName`, `ghesSpecVersion`, `subscriptionId` and
-  `resourceGroupName` in your parameters match exactly what you published in Step 2.
-- **Auto-resolution produced empty/incorrect values:** for non-octet-aligned subnet masks, you
-  **must** set `AddressPrefix` explicitly. You can also override `VmSwitchName`, `DnsServers`,
-  `DefaultGateway`, and `CustomLocationId`.
-- **Deployment times out during post-config:** increase `ApplyTimeoutMinutes` / `ReadyTimeoutMinutes`,
-  or set `AsyncExecution = true` to return immediately and monitor the Run Command separately.
-- **Key Vault name conflict:** `KeyVaultName` must be globally unique; soft-delete keeps deleted
-  vault names reserved for the retention period.
-- **Review resolved values:** check the Solution Deployment / template spec outputs
-  (`resolvedGateway`, `resolvedAddressPrefix`, `resolvedDnsServers`, `resolvedVmSwitchName`,
-  `resolvedDomainFqdn`, `resolvedGithubHostName`, etc.) to see what auto-resolution chose.
+Commit the updated source and generated `ghes-infrastructure.json` / `ghes-post-config.json` payloads
+together. `ArmTemplates/main.json` remains the original reference and is never regenerated by these
+scripts. Tests compile `main.bicep` into a temporary directory. Neither script deploys or publishes
+Azure resources.

@@ -28,13 +28,29 @@ param AdminPassword = readEnvironmentVariable('GHES_ADMIN_PASSWORD', '')
 // Supported CPU values: 4, 8, 16, or 32. Memory is specified in MB.
 param CPU = 16
 param Memory = 32768
-param NumberDataDisks = 1
 param DiskSizeGB = 500
 
 // ----- Key Vault and post-configuration -----
-// Must be a globally unique Key Vault name containing 3-24 alphanumeric or dash characters.
-param KeyVaultName = '<key-vault-name>'
-param ManagementConsolePassword = readEnvironmentVariable('GHES_MGMT_CONSOLE_PASSWORD', '')
+// Existing RBAC-enabled Key Vault in the same Entra tenant; may be in another subscription.
+param KeyVaultResourceId = '/subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.KeyVault/vaults/<key-vault-name>'
+param GithubManagementConsolePassword = readEnvironmentVariable('GHES_MGMT_CONSOLE_PASSWORD', '')
 
 // Base64-encode the original .ghl license file without modifying its contents.
 param LicenseBase64 = readEnvironmentVariable('GHES_LICENSE_B64', '')
+
+// ----- Optional LDAP -----
+// Supply the complete LDAP connection settings to configure directory authentication.
+param DomainController = ''
+param LdapBaseDomainName = ''
+param GHESAdminUsername = ''
+param GHESAdminPassword = readEnvironmentVariable('GHES_LDAP_BIND_PASSWORD', '')
+param LdapUserGroups = ''
+param LdapAdminGroup = ''
+param LdapMethod = 'SSL'
+
+// ----- Optional TLS and SSH -----
+// TLS requires both the base64 PEM certificate/chain and unencrypted RSA private key.
+param TlsCertificateBase64 = readEnvironmentVariable('GHES_TLS_CERTIFICATE_B64', '')
+param TlsPrivateKeyBase64 = readEnvironmentVariable('GHES_TLS_PRIVATE_KEY_B64', '')
+param TlsCaBase64 = readEnvironmentVariable('GHES_TLS_CA_B64', '')
+param SshPublicKey = ''

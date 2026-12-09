@@ -1,19 +1,15 @@
-// Portal entry point for deploying GitHub Enterprise Server (GHES) on Azure Local.
-// This is intentionally self-contained: it creates the Key Vault and password secrets,
-// publishes the GHES Template Spec, and deploys it through Workload Orchestration.
+// Deploy GHES infrastructure and post-configuration through Workload Orchestration.
+// Passwords, license, and optional LDAP/TLS material are stored in an existing Key Vault.
 
-// ----- Cluster / auto-resolution -----
 @description('Azure Local cluster name')
 param clusterName string
 
-// ----- Image -----
 @description('Required cluster-local path to the source GHES VHDX.')
 param LocalSharePath string
 
 @description('Resource ID of the Azure Local storage container used by the image and VM configuration.')
 param StoragePathId string
 
-// ----- Logical network -----
 @description('Name of the logical network resource.')
 param LogicalNetworkName string
 
@@ -23,7 +19,6 @@ param StartIp string
 @description('End of the workload IP pool.')
 param EndIp string
 
-// ----- VM -----
 @description('Required name of the GHES virtual machine and Arc machine.')
 param VmName string
 
@@ -35,43 +30,76 @@ param AdminUsername string
 param AdminPassword string
 
 @description('Number of virtual processors assigned to the VM. Input values: 4, 8, 16 or 32 vCPUs.')
-@allowed([
-  4
-  8
-  16
-  32
-])
+@allowed([4, 8, 16, 32])
 @minValue(4)
 @maxValue(32)
 param CPU int
 
-@description('Memory assigned to the VM in MB. Supported range: 32768-131072 MB (32-128 GB).')
+@description('Memory assigned to the VM in MB. Supported range: 32768-131072 MB.')
 @minValue(32768)
 @maxValue(131072)
 param Memory int
-
-@description('Number of data disks to create and attach. Default: 1')
-@minValue(1)
-param NumberDataDisks int
 
 @description('Size of each data disk in GB. Minimum value is 500')
 @minValue(500)
 param DiskSizeGB int
 
-// ----- Key Vault and portal-collected secrets -----
-@description('Globally unique Key Vault name (3-24 characters, alphanumeric and dashes).')
-@minLength(3)
-@maxLength(24)
-param KeyVaultName string
+@description('Canonical ARM resource ID of an existing RBAC-enabled Key Vault. The vault may be in any resource group or subscription in the same Entra tenant.')
+@minLength(80)
+param KeyVaultResourceId string
 
-@description('Management-console password.')
+@description('GitHub Management Console password.')
 @secure()
-param ManagementConsolePassword string
+param GithubManagementConsolePassword string
 
-// ----- Post-configuration -----
 @description('Base64-encoded GHES .ghl license file.')
 @secure()
 param LicenseBase64 string
+
+@description('Leave blank if tenant has no context.')
+param existingContextId string = ''
+
+@description('Optional domain controller DNS hostname, e.g. dc01.corp.contoso.com. Do not include a scheme or port. LDAP configuration requires the complete set.')
+param DomainController string = ''
+
+@description('Optional LDAP base domain name in distinguished-name format, e.g. DC=corp,DC=contoso,DC=com for corp.contoso.com. To scope searches to an OU, use OU=Employees,DC=corp,DC=contoso,DC=com.')
+param LdapBaseDomainName string = ''
+
+@description('Optional AD account used by GHES to query LDAP. Supply its UPN, e.g. ghesadmin@corp.contoso.com, or full distinguished name. This is not the VM or Management Console username.')
+param GHESAdminUsername string = ''
+
+@description('Optional password for the AD account in GHESAdminUsername; written to Key Vault only when supplied. This is not the VM or Management Console password.')
+@secure()
+@maxLength(4096)
+param GHESAdminPassword string = ''
+
+@description('Optional comma-separated LDAP groups.')
+param LdapUserGroups string = ''
+
+@description('Optional LDAP site-admin group.')
+param LdapAdminGroup string = ''
+
+@description('LDAP connection method. SSL uses port 636; Plain uses port 389. The port is set automatically.')
+@allowed(['Plain', 'SSL'])
+param LdapMethod string = 'SSL'
+
+@description('Optional base64 PEM TLS certificate/full chain; written to Key Vault only when supplied.')
+@secure()
+@maxLength(24000)
+param TlsCertificateBase64 string = ''
+
+@description('Optional base64 unencrypted RSA private key; written to Key Vault only when supplied.')
+@secure()
+@maxLength(24000)
+param TlsPrivateKeyBase64 string = ''
+
+@description('Optional base64 PEM CA, processed only with TLS.')
+@secure()
+@maxLength(24000)
+param TlsCaBase64 string = ''
+
+@description('Optional single OpenSSH public key.')
+param SshPublicKey string = ''
 
 var Location = 'eastus'
 var cloudTargetName = 'cloud-target'
@@ -79,8 +107,10 @@ var contextName = 'defaultContext'
 var contextHierarchyName = 'line'
 var infraCapabilityName = 'ghes-infrastructure'
 var ghesSolutionTemplateName = 'ghes-solution-template'
+var ghesPostConfigSolutionTemplateName = 'ghes-postconfig-template'
 var ghesSolutionTemplateVersionName = '1.0.0'
 var ghesSpecName = 'ghesspec'
+var ghesPostConfigSpecName = 'ghes-postconfig-spec'
 var ghesSpecVersion = '1.0.0'
 var CustomLocationId = ''
 var VmImageName = 'ghes-image'
@@ -93,38 +123,35 @@ var VmSwitchName = ''
 var DnsServers = []
 var DefaultGateway = ''
 var VmNamePrefix = 'ghes'
-var TenantId = subscription().tenantId
-var KeyVaultSkuName = 'standard'
-var EnableRbacAuthorization = true
-var SoftDeleteRetentionInDays = 7
 var ManagementConsolePasswordSecretName = 'ghes-mgmt-console-password'
 var AdminPasswordSecretName = 'ghes-admin-password'
 var GithubHostName = ''
 var GithubHostLabel = 'githubenterpriselocal'
 var LicensePart1SecretName = 'ghl-license-part1'
 var LicensePart2SecretName = 'ghl-license-part2'
-var SubdomainIsolation = true
+var SubdomainIsolation = false
 var SignupEnabled = false
 var PublicPages = false
 var ManagePort = 8443
 var ApplyTimeoutMinutes = 180
 var ReadyTimeoutMinutes = 30
 var SkipApply = false
-var AsyncExecution = true
+var Verify = true
+var VerifyStrict = false
+var AsyncExecution = false
 var RunCommandName = 'ghes-postconfig'
+var keyVaultSecretsUserRoleDefinitionId = '4633458b-17de-408a-b874-0445c86b69e6'
+var ghesPostConfigSolutionTemplateVersionName = '1.0.0'
+var ghesPostConfigSpecVersion = '1.0.0'
+var LdapBindPasswordSecretName = 'ghes-ldap-bind-password'
+var LdapUid = 'sAMAccountName'
+var TlsCertificateSecretName = 'ghes-tls-certificate'
+var TlsPrivateKeySecretName = 'ghes-tls-private-key'
+var TlsCaSecretName = 'ghes-tls-ca'
 
-// The generated object below is the compiled form of the existing ghes.bicep template,
-// with Key Vault creation removed and the runtime scripts loaded from package sources.
 var ghesTemplate = {
   '$schema': 'https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#'
   contentVersion: '1.0.0.0'
-  metadata: {
-    _generator: {
-      name: 'bicep'
-      version: '0.48.1.52935'
-      templateHash: '12638164160614974244'
-    }
-  }
   parameters: {
     clusterName: {
       type: 'string'
@@ -293,131 +320,12 @@ var ghesTemplate = {
         description: 'Memory to assign to the VM, in MB.'
       }
     }
-    NumberDataDisks: {
-      type: 'int'
-      defaultValue: 1
-      minValue: 0
-      metadata: {
-        description: 'Number of data disks to create and attach.'
-      }
-    }
     DiskSizeGB: {
       type: 'int'
       defaultValue: 500
       metadata: {
         description: 'Size of each data disk in GB.'
       }
-    }
-    ManagementConsolePasswordKeyName: {
-      type: 'string'
-      metadata: {
-        description: 'Name of the secret in the Key Vault containing the management console password for the VM.'
-      }
-    }
-    GithubHostName: {
-      type: 'string'
-      defaultValue: ''
-      metadata: {
-        description: 'OVERRIDE: full GHES hostname (FQDN). Blank => <GithubHostLabel>.<domainFqdn-from-deploymentSettings>.'
-      }
-    }
-    GithubHostLabel: {
-      type: 'string'
-      defaultValue: 'githubenterpriselocal'
-      metadata: {
-        description: 'Hostname label prepended to the domain FQDN when GithubHostName is blank.'
-      }
-    }
-    LicenseBase64Part1KeyName: {
-      type: 'string'
-      metadata: {
-        description: 'Name of the secret in the Key Vault containing the first half of the base64 of the GHES .ghl license file.'
-      }
-    }
-    LicenseBase64Part2KeyName: {
-      type: 'string'
-      metadata: {
-        description: 'Name of the secret in the Key Vault containing the second half of the base64 of the GHES .ghl license file.'
-      }
-    }
-    SubdomainIsolation: {
-      type: 'bool'
-      defaultValue: true
-      metadata: {
-        description: 'Enable subdomain isolation.'
-      }
-    }
-    SignupEnabled: {
-      type: 'bool'
-      defaultValue: false
-      metadata: {
-        description: 'Allow built-in signups (kept off for AD/LDAP-backed instances).'
-      }
-    }
-    PublicPages: {
-      type: 'bool'
-      defaultValue: false
-      metadata: {
-        description: 'Enable public GitHub Pages.'
-      }
-    }
-    ManagePort: {
-      type: 'int'
-      defaultValue: 8443
-      metadata: {
-        description: 'Manage API port on the appliance.'
-      }
-    }
-    ApplyTimeoutMinutes: {
-      type: 'int'
-      defaultValue: 120
-      minValue: 10
-      maxValue: 1440
-      metadata: {
-        description: 'Cap (minutes) on the on-box ghe-config-apply.'
-      }
-    }
-    ReadyTimeoutMinutes: {
-      type: 'int'
-      defaultValue: 30
-      minValue: 5
-      maxValue: 240
-      metadata: {
-        description: 'Minutes to wait for the Manage API + init-triggered apply to settle before staging settings.'
-      }
-    }
-    SkipApply: {
-      type: 'bool'
-      defaultValue: false
-      metadata: {
-        description: 'Stage settings only; skip ghe-config-apply (useful for a dry run).'
-      }
-    }
-    AsyncExecution: {
-      type: 'bool'
-      defaultValue: false
-      metadata: {
-        description: 'Run the config-apply asynchronously (deployment returns immediately). Default false so the deployment waits for completion.'
-      }
-    }
-    RunCommandName: {
-      type: 'string'
-      defaultValue: 'ghes-postconfig'
-      metadata: {
-        description: 'Name of the Run Command resource created on the appliance.'
-      }
-    }
-    ScriptSasStartTime: {
-      type: 'string'
-      defaultValue: '[dateTimeAdd(utcNow(\'u\'), \'-PT15M\')]'
-    }
-    ScriptSasExpiryTime: {
-      type: 'string'
-      defaultValue: '[dateTimeAdd(utcNow(\'u\'), \'P1DT15M\')]'
-    }
-    ScriptUploadToken: {
-      type: 'string'
-      defaultValue: '[utcNow(\'u\')]'
     }
   }
   variables: {
@@ -429,130 +337,8 @@ var ghesTemplate = {
     }
     effectiveVmName: '[if(empty(parameters(\'VmName\')), format(\'{0}-1\', parameters(\'VmNamePrefix\')), parameters(\'VmName\'))]'
     effectiveImageId: '[if(parameters(\'CreateImage\'), resourceId(\'Microsoft.AzureStackHCI/galleryImages\', parameters(\'ImageName\')), if(empty(parameters(\'ExistingImageResourceId\')), resourceId(\'Microsoft.AzureStackHCI/galleryImages\', parameters(\'ImageName\')), parameters(\'ExistingImageResourceId\')))]'
-    scriptStorageAccountName: '[toLower(format(\'ghes{0}\', take(uniqueString(subscription().id, resourceGroup().id, parameters(\'VmName\')), 20)))]'
-    scriptContainerName: 'scripts'
-    scriptBlobName: 'post-config.sh'
-    scriptSasRequest: {
-      canonicalizedResource: '[format(\'/blob/{0}/{1}/{2}\', variables(\'scriptStorageAccountName\'), variables(\'scriptContainerName\'), variables(\'scriptBlobName\'))]'
-      signedResource: 'b'
-      signedPermission: 'r'
-      signedProtocol: 'https'
-      signedStart: '[parameters(\'ScriptSasStartTime\')]'
-      signedExpiry: '[parameters(\'ScriptSasExpiryTime\')]'
-    }
   }
   resources: [
-    {
-      type: 'Microsoft.Storage/storageAccounts'
-      apiVersion: '2023-05-01'
-      name: '[variables(\'scriptStorageAccountName\')]'
-      location: '[parameters(\'Location\')]'
-      kind: 'StorageV2'
-      sku: {
-        name: 'Standard_LRS'
-      }
-      properties: {
-        allowBlobPublicAccess: false
-        allowSharedKeyAccess: true
-        minimumTlsVersion: 'TLS1_2'
-        publicNetworkAccess: 'Enabled'
-        supportsHttpsTrafficOnly: true
-      }
-    }
-    {
-      type: 'Microsoft.Storage/storageAccounts/blobServices'
-      apiVersion: '2023-05-01'
-      name: '[format(\'{0}/default\', variables(\'scriptStorageAccountName\'))]'
-      dependsOn: [
-        '[resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\'))]'
-      ]
-    }
-    {
-      type: 'Microsoft.Storage/storageAccounts/blobServices/containers'
-      apiVersion: '2023-05-01'
-      name: '[format(\'{0}/default/{1}\', variables(\'scriptStorageAccountName\'), variables(\'scriptContainerName\'))]'
-      properties: {
-        publicAccess: 'None'
-      }
-      dependsOn: [
-        '[resourceId(\'Microsoft.Storage/storageAccounts/blobServices\', variables(\'scriptStorageAccountName\'), \'default\')]'
-      ]
-    }
-    {
-      type: 'Microsoft.Resources/deployments'
-      apiVersion: '2022-09-01'
-      name: 'upload-ghes-post-config'
-      properties: {
-        mode: 'Incremental'
-        expressionEvaluationOptions: {
-          scope: 'inner'
-        }
-        parameters: {
-          Location: { value: '[parameters(\'Location\')]' }
-          StorageAccountId: { value: '[resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\'))]' }
-          StorageAccountName: { value: '[variables(\'scriptStorageAccountName\')]' }
-          ContainerName: { value: '[variables(\'scriptContainerName\')]' }
-          ScriptBlobName: { value: '[variables(\'scriptBlobName\')]' }
-          PostConfigScript: { value: loadTextContent('./BicepTemplates/ghes-all/post-config.sh') }
-          ScriptUploadToken: { value: '[parameters(\'ScriptUploadToken\')]' }
-        }
-        template: {
-          '$schema': 'https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#'
-          contentVersion: '1.0.0.0'
-          parameters: {
-            Location: { type: 'string' }
-            StorageAccountId: { type: 'string' }
-            StorageAccountName: { type: 'string' }
-            ContainerName: { type: 'string' }
-            ScriptBlobName: { type: 'string' }
-            PostConfigScript: { type: 'string' }
-            ScriptUploadToken: { type: 'string' }
-          }
-          resources: [
-            {
-              type: 'Microsoft.Resources/deploymentScripts'
-              apiVersion: '2023-08-01'
-              name: 'upload-ghes-post-config'
-              location: '[parameters(\'Location\')]'
-              kind: 'AzureCLI'
-              properties: {
-                azCliVersion: '2.89.1'
-                environmentVariables: [
-                  {
-                    name: 'AZURE_STORAGE_KEY'
-                    secureValue: '[listKeys(parameters(\'StorageAccountId\'), \'2023-05-01\').keys[0].value]'
-                  }
-                  {
-                    name: 'STORAGE_ACCOUNT_NAME'
-                    value: '[parameters(\'StorageAccountName\')]'
-                  }
-                  {
-                    name: 'ASSET_CONTAINER_NAME'
-                    value: '[parameters(\'ContainerName\')]'
-                  }
-                  {
-                    name: 'SCRIPT_BLOB_NAME'
-                    value: '[parameters(\'ScriptBlobName\')]'
-                  }
-                  {
-                    name: 'POST_CONFIG_SCRIPT'
-                    value: '[parameters(\'PostConfigScript\')]'
-                  }
-                ]
-                scriptContent: loadTextContent('./BicepTemplates/ghes-all/upload-post-config.sh')
-                timeout: 'PT15M'
-                cleanupPreference: 'Always'
-                retentionInterval: 'P1D'
-                forceUpdateTag: '[parameters(\'ScriptUploadToken\')]'
-              }
-            }
-          ]
-        }
-      }
-      dependsOn: [
-        '[resourceId(\'Microsoft.Storage/storageAccounts/blobServices/containers\', variables(\'scriptStorageAccountName\'), \'default\', variables(\'scriptContainerName\'))]'
-      ]
-    }
     {
       condition: '[parameters(\'CreateImage\')]'
       type: 'Microsoft.AzureStackHCI/galleryImages'
@@ -621,11 +407,11 @@ var ghesTemplate = {
     {
       copy: {
         name: 'dataDisks'
-        count: '[length(range(0, parameters(\'NumberDataDisks\')))]'
+        count: 1
       }
       type: 'Microsoft.AzureStackHCI/virtualHardDisks'
       apiVersion: '2025-04-01-preview'
-      name: '[format(\'{0}-datadisk{1}\', variables(\'effectiveVmName\'), range(0, parameters(\'NumberDataDisks\'))[copyIndex()])]'
+      name: '[format(\'{0}-datadisk{1}\', variables(\'effectiveVmName\'), copyIndex())]'
       location: '[parameters(\'Location\')]'
       extendedLocation: {
         type: 'CustomLocation'
@@ -683,52 +469,38 @@ var ghesTemplate = {
           scope: 'inner'
         }
         parameters: {
-          Location: { value: '[parameters(\'Location\')]' }
-          VmName: { value: '[variables(\'effectiveVmName\')]' }
-          CustomLocationId: { value: '[variables(\'effectiveCustomLocationId\')]' }
-          ImageId: { value: '[variables(\'effectiveImageId\')]' }
-          StoragePathId: { value: '[parameters(\'StoragePathId\')]' }
-          AdminUsername: { value: '[parameters(\'AdminUsername\')]' }
-          CPU: { value: '[parameters(\'CPU\')]' }
-          Memory: { value: '[parameters(\'Memory\')]' }
-          NumberDataDisks: { value: '[parameters(\'NumberDataDisks\')]' }
-          DiskSizeGB: { value: '[parameters(\'DiskSizeGB\')]' }
-          RunCommandName: { value: '[parameters(\'RunCommandName\')]' }
-          AsyncExecution: { value: '[parameters(\'AsyncExecution\')]' }
-          ApplyTimeoutMinutes: { value: '[parameters(\'ApplyTimeoutMinutes\')]' }
-          ReadyTimeoutMinutes: { value: '[parameters(\'ReadyTimeoutMinutes\')]' }
-          SkipApply: { value: '[parameters(\'SkipApply\')]' }
-          SubdomainIsolation: { value: '[parameters(\'SubdomainIsolation\')]' }
-          SignupEnabled: { value: '[parameters(\'SignupEnabled\')]' }
-          PublicPages: { value: '[parameters(\'PublicPages\')]' }
-          ManagePort: { value: '[parameters(\'ManagePort\')]' }
-          PostConfigScriptUri: {
-            value: '[concat(reference(resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\')), \'2023-05-01\').primaryEndpoints.blob, variables(\'scriptContainerName\'), \'/\', variables(\'scriptBlobName\'), \'?\', listServiceSas(resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\')), \'2023-05-01\', variables(\'scriptSasRequest\')).serviceSasToken)]'
+          Location: {
+            value: '[parameters(\'Location\')]'
           }
-          ManagementConsolePassword: {
-            reference: {
-              keyVault: { id: '[parameters(\'KeyVaultId\')]' }
-              secretName: '[parameters(\'ManagementConsolePasswordKeyName\')]'
-            }
+          VmName: {
+            value: '[variables(\'effectiveVmName\')]'
           }
-          LicenseBase64Part1: {
-            reference: {
-              keyVault: { id: '[parameters(\'KeyVaultId\')]' }
-              secretName: '[parameters(\'LicenseBase64Part1KeyName\')]'
-            }
+          CustomLocationId: {
+            value: '[variables(\'effectiveCustomLocationId\')]'
           }
-          LicenseBase64Part2: {
-            reference: {
-              keyVault: { id: '[parameters(\'KeyVaultId\')]' }
-              secretName: '[parameters(\'LicenseBase64Part2KeyName\')]'
-            }
+          ImageId: {
+            value: '[variables(\'effectiveImageId\')]'
           }
-          GithubHostName: {
-            value: '[if(not(empty(parameters(\'GithubHostName\'))), parameters(\'GithubHostName\'), format(\'{0}.{1}\', parameters(\'GithubHostLabel\'), reference(resourceId(\'Microsoft.AzureStackHCI/clusters/deploymentSettings\', split(format(\'{0}/default\', parameters(\'clusterName\')), \'/\')[0], split(format(\'{0}/default\', parameters(\'clusterName\')), \'/\')[1]), \'2024-04-01\').deploymentConfiguration.scaleUnits[0].deploymentData.domainFqdn))]'
+          StoragePathId: {
+            value: '[parameters(\'StoragePathId\')]'
+          }
+          AdminUsername: {
+            value: '[parameters(\'AdminUsername\')]'
+          }
+          CPU: {
+            value: '[parameters(\'CPU\')]'
+          }
+          Memory: {
+            value: '[parameters(\'Memory\')]'
+          }
+          DiskSizeGB: {
+            value: '[parameters(\'DiskSizeGB\')]'
           }
           AdminPassword: {
             reference: {
-              keyVault: { id: '[parameters(\'KeyVaultId\')]' }
+              keyVault: {
+                id: '[parameters(\'KeyVaultId\')]'
+              }
               secretName: '[parameters(\'AdminPasswordKeyName\')]'
             }
           }
@@ -737,31 +509,36 @@ var ghesTemplate = {
           '$schema': 'https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#'
           contentVersion: '1.0.0.0'
           parameters: {
-            Location: { type: 'string' }
-            VmName: { type: 'string' }
-            CustomLocationId: { type: 'string' }
-            ImageId: { type: 'string' }
-            StoragePathId: { type: 'string' }
-            AdminUsername: { type: 'string' }
-            AdminPassword: { type: 'securestring' }
-            CPU: { type: 'int' }
-            Memory: { type: 'int' }
-            NumberDataDisks: { type: 'int' }
-            DiskSizeGB: { type: 'int' }
-            RunCommandName: { type: 'string' }
-            AsyncExecution: { type: 'bool' }
-            ApplyTimeoutMinutes: { type: 'int' }
-            ReadyTimeoutMinutes: { type: 'int' }
-            SkipApply: { type: 'bool' }
-            SubdomainIsolation: { type: 'bool' }
-            SignupEnabled: { type: 'bool' }
-            PublicPages: { type: 'bool' }
-            ManagePort: { type: 'int' }
-            PostConfigScriptUri: { type: 'securestring' }
-            GithubHostName: { type: 'string' }
-            ManagementConsolePassword: { type: 'securestring' }
-            LicenseBase64Part1: { type: 'securestring' }
-            LicenseBase64Part2: { type: 'securestring' }
+            Location: {
+              type: 'string'
+            }
+            VmName: {
+              type: 'string'
+            }
+            CustomLocationId: {
+              type: 'string'
+            }
+            ImageId: {
+              type: 'string'
+            }
+            StoragePathId: {
+              type: 'string'
+            }
+            AdminUsername: {
+              type: 'string'
+            }
+            AdminPassword: {
+              type: 'securestring'
+            }
+            CPU: {
+              type: 'int'
+            }
+            Memory: {
+              type: 'int'
+            }
+            DiskSizeGB: {
+              type: 'int'
+            }
           }
           resources: [
             {
@@ -797,9 +574,9 @@ var ghesTemplate = {
                   copy: [
                     {
                       name: 'dataDisks'
-                      count: '[length(range(0, parameters(\'NumberDataDisks\')))]'
+                      count: 1
                       input: {
-                        id: '[resourceId(\'Microsoft.AzureStackHCI/virtualHardDisks\', format(\'{0}-datadisk{1}\', parameters(\'VmName\'), range(0, parameters(\'NumberDataDisks\'))[copyIndex(\'dataDisks\')]))]'
+                        id: '[resourceId(\'Microsoft.AzureStackHCI/virtualHardDisks\', format(\'{0}-datadisk{1}\', parameters(\'VmName\'), copyIndex(\'dataDisks\')))]'
                       }
                     }
                   ]
@@ -818,75 +595,10 @@ var ghesTemplate = {
                 httpProxyConfig: {}
               }
             }
-            {
-              type: 'Microsoft.HybridCompute/machines/runCommands'
-              apiVersion: '2024-07-10'
-              name: '[format(\'{0}/{1}\', parameters(\'VmName\'), parameters(\'RunCommandName\'))]'
-              location: '[parameters(\'Location\')]'
-              properties: {
-                asyncExecution: '[parameters(\'AsyncExecution\')]'
-                timeoutInSeconds: '[mul(add(add(parameters(\'ReadyTimeoutMinutes\'), parameters(\'ApplyTimeoutMinutes\')), 30), 60)]'
-                source: {
-                  scriptUri: '[parameters(\'PostConfigScriptUri\')]'
-                }
-                parameters: [
-                  {
-                    name: 'GHES_HOSTNAME'
-                    value: '[parameters(\'GithubHostName\')]'
-                  }
-                  {
-                    name: 'GHES_SUBDOMAIN_ISOLATION'
-                    value: '[string(parameters(\'SubdomainIsolation\'))]'
-                  }
-                  {
-                    name: 'GHES_SIGNUP_ENABLED'
-                    value: '[string(parameters(\'SignupEnabled\'))]'
-                  }
-                  {
-                    name: 'GHES_PUBLIC_PAGES'
-                    value: '[string(parameters(\'PublicPages\'))]'
-                  }
-                  {
-                    name: 'GHES_MANAGE_PORT'
-                    value: '[string(parameters(\'ManagePort\'))]'
-                  }
-                  {
-                    name: 'GHES_APPLY_TIMEOUT_MIN'
-                    value: '[string(parameters(\'ApplyTimeoutMinutes\'))]'
-                  }
-                  {
-                    name: 'GHES_READY_TIMEOUT_MIN'
-                    value: '[string(parameters(\'ReadyTimeoutMinutes\'))]'
-                  }
-                  {
-                    name: 'GHES_SKIP_APPLY'
-                    value: '[string(parameters(\'SkipApply\'))]'
-                  }
-                ]
-                protectedParameters: [
-                  {
-                    name: 'GHES_MGMT_PASSWORD'
-                    value: '[parameters(\'ManagementConsolePassword\')]'
-                  }
-                  {
-                    name: 'GHES_LICENSE_B64_PART1'
-                    value: '[parameters(\'LicenseBase64Part1\')]'
-                  }
-                  {
-                    name: 'GHES_LICENSE_B64_PART2'
-                    value: '[parameters(\'LicenseBase64Part2\')]'
-                  }
-                ]
-              }
-              dependsOn: [
-                '[extensionResourceId(resourceId(\'Microsoft.HybridCompute/machines\', parameters(\'VmName\')), \'Microsoft.AzureStackHCI/virtualMachineInstances\', \'default\')]'
-              ]
-            }
           ]
         }
       }
       dependsOn: [
-        '[resourceId(\'Microsoft.Resources/deployments\', \'upload-ghes-post-config\')]'
         '[resourceId(\'Microsoft.HybridCompute/machines\', variables(\'effectiveVmName\'))]'
         'dataDisks'
         '[resourceId(\'Microsoft.AzureStackHCI/galleryImages\', parameters(\'ImageName\'))]'
@@ -915,13 +627,6 @@ var ghesTemplate = {
         description: 'Resource ID of the Arc HybridCompute machine.'
       }
       value: '[resourceId(\'Microsoft.HybridCompute/machines\', variables(\'effectiveVmName\'))]'
-    }
-    runCommandResourceId: {
-      type: 'string'
-      metadata: {
-        description: 'Resource ID of the post-config Run Command.'
-      }
-      value: '[resourceId(\'Microsoft.HybridCompute/machines/runCommands\', variables(\'effectiveVmName\'), parameters(\'RunCommandName\'))]'
     }
     resolvedCustomLocationId: {
       type: 'string'
@@ -972,82 +677,436 @@ var ghesTemplate = {
       }
       value: '[variables(\'effectiveVmName\')]'
     }
-    resolvedGithubHostName: {
+  }
+}
+var ghesPostConfigTemplate = {
+  '$schema': 'https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#'
+  contentVersion: '1.0.0.0'
+  metadata: {
+    _generator: {
+      name: 'bicep'
+      version: '0.48.1.52935'
+      templateHash: '13898011410630063581'
+    }
+  }
+  parameters: {
+    Location: {
       type: 'string'
-      metadata: {
-        description: 'Resolved GHES hostname (FQDN).'
+    }
+    VmName: {
+      type: 'string'
+    }
+    KeyVaultUri: {
+      type: 'string'
+    }
+    LicenseBase64Part1KeyName: {
+      type: 'string'
+    }
+    LicenseBase64Part2KeyName: {
+      type: 'string'
+    }
+    GithubHostName: {
+      type: 'string'
+    }
+    SubdomainIsolation: {
+      type: 'bool'
+      defaultValue: false
+    }
+    SignupEnabled: {
+      type: 'bool'
+      defaultValue: false
+    }
+    PublicPages: {
+      type: 'bool'
+      defaultValue: false
+    }
+    ManagePort: {
+      type: 'int'
+      defaultValue: 8443
+    }
+    ApplyTimeoutMinutes: {
+      type: 'int'
+      defaultValue: 180
+    }
+    ReadyTimeoutMinutes: {
+      type: 'int'
+      defaultValue: 30
+    }
+    SkipApply: {
+      type: 'bool'
+      defaultValue: false
+      allowedValues: [
+        false
+      ]
+    }
+    AsyncExecution: {
+      type: 'bool'
+      defaultValue: false
+    }
+    RunCommandName: {
+      type: 'string'
+      defaultValue: 'ghes-postconfig'
+    }
+    internalBaseTimestamp: {
+      type: 'string'
+      defaultValue: '[utcNow()]'
+    }
+    ManagementConsolePasswordSecretName: {
+      type: 'string'
+    }
+    LdapHost: {
+      type: 'string'
+      defaultValue: ''
+    }
+    LdapPort: {
+      type: 'string'
+      defaultValue: ''
+    }
+    LdapBaseDn: {
+      type: 'string'
+      defaultValue: ''
+    }
+    LdapBindDn: {
+      type: 'string'
+      defaultValue: ''
+    }
+    LdapBindPasswordSecretName: {
+      type: 'string'
+      defaultValue: ''
+    }
+    LdapUserGroups: {
+      type: 'string'
+      defaultValue: ''
+    }
+    LdapAdminGroup: {
+      type: 'string'
+      defaultValue: ''
+    }
+    LdapUid: {
+      type: 'string'
+      defaultValue: 'sAMAccountName'
+      minLength: 1
+      maxLength: 64
+    }
+    LdapMethod: {
+      type: 'string'
+      defaultValue: 'SSL'
+      allowedValues: [
+        'Plain'
+        'SSL'
+      ]
+    }
+    TlsCertificateSecretName: {
+      type: 'string'
+      defaultValue: ''
+    }
+    TlsPrivateKeySecretName: {
+      type: 'string'
+      defaultValue: ''
+    }
+    TlsCaSecretName: {
+      type: 'string'
+      defaultValue: ''
+    }
+    InstallTlsCa: {
+      type: 'bool'
+      defaultValue: false
+    }
+    Verify: {
+      type: 'bool'
+      defaultValue: true
+    }
+    VerifyStrict: {
+      type: 'bool'
+      defaultValue: false
+    }
+    ConfigureLdap: {
+      type: 'bool'
+      defaultValue: false
+    }
+    ConfigureTls: {
+      type: 'bool'
+      defaultValue: false
+    }
+    SshPublicKey: {
+      type: 'string'
+      defaultValue: ''
+    }
+  }
+  variables: {
+    '$fxv#0': loadTextContent('./BicepTemplates/ghes-all/post-config.sh')
+    '$fxv#1': loadTextContent('./BicepTemplates/ghes-all/upload-post-config.sh')
+    scriptStorageAccountName: '[toLower(format(\'ghes{0}\', take(uniqueString(subscription().id, resourceGroup().id, parameters(\'VmName\')), 20)))]'
+    scriptContainerName: 'scripts'
+    scriptBlobName: 'post-config.sh'
+    scriptSasRequest: {
+      canonicalizedResource: '[format(\'/blob/{0}/{1}/{2}\', variables(\'scriptStorageAccountName\'), variables(\'scriptContainerName\'), variables(\'scriptBlobName\'))]'
+      signedResource: 'b'
+      signedPermission: 'r'
+      signedProtocol: 'https'
+      signedStart: '[dateTimeAdd(parameters(\'internalBaseTimestamp\'), \'-PT5M\')]'
+      signedExpiry: '[dateTimeAdd(parameters(\'internalBaseTimestamp\'), \'P1DT15M\')]'
+    }
+  }
+  resources: [
+    {
+      type: 'Microsoft.Storage/storageAccounts'
+      apiVersion: '2023-05-01'
+      name: '[variables(\'scriptStorageAccountName\')]'
+      location: '[parameters(\'Location\')]'
+      kind: 'StorageV2'
+      sku: {
+        name: 'Standard_LRS'
       }
-      value: '[if(not(empty(parameters(\'GithubHostName\'))), parameters(\'GithubHostName\'), format(\'{0}.{1}\', parameters(\'GithubHostLabel\'), reference(resourceId(\'Microsoft.AzureStackHCI/clusters/deploymentSettings\', split(format(\'{0}/default\', parameters(\'clusterName\')), \'/\')[0], split(format(\'{0}/default\', parameters(\'clusterName\')), \'/\')[1]), \'2024-04-01\').deploymentConfiguration.scaleUnits[0].deploymentData.domainFqdn))]'
+      properties: {
+        allowBlobPublicAccess: false
+        allowSharedKeyAccess: true
+        minimumTlsVersion: 'TLS1_2'
+        publicNetworkAccess: 'Enabled'
+        supportsHttpsTrafficOnly: true
+      }
     }
-  }
-}
-
-resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
-  name: KeyVaultName
-  location: Location
-  properties: {
-    tenantId: TenantId
-    sku: {
-      family: 'A'
-      name: KeyVaultSkuName
+    {
+      type: 'Microsoft.Storage/storageAccounts/blobServices'
+      apiVersion: '2023-05-01'
+      name: '[format(\'{0}/{1}\', variables(\'scriptStorageAccountName\'), \'default\')]'
+      dependsOn: [
+        '[resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\'))]'
+      ]
     }
-    enableRbacAuthorization: EnableRbacAuthorization
-    enabledForTemplateDeployment: true
-    enableSoftDelete: true
-    softDeleteRetentionInDays: SoftDeleteRetentionInDays
-    publicNetworkAccess: 'Enabled'
-  }
+    {
+      type: 'Microsoft.Storage/storageAccounts/blobServices/containers'
+      apiVersion: '2023-05-01'
+      name: '[format(\'{0}/{1}/{2}\', variables(\'scriptStorageAccountName\'), \'default\', variables(\'scriptContainerName\'))]'
+      properties: {
+        publicAccess: 'None'
+      }
+      dependsOn: [
+        '[resourceId(\'Microsoft.Storage/storageAccounts/blobServices\', variables(\'scriptStorageAccountName\'), \'default\')]'
+      ]
+    }
+    {
+      type: 'Microsoft.Resources/deploymentScripts'
+      apiVersion: '2023-08-01'
+      name: 'upload-ghes-post-config'
+      location: '[parameters(\'Location\')]'
+      kind: 'AzureCLI'
+      properties: {
+        azCliVersion: '2.89.1'
+        environmentVariables: [
+          {
+            name: 'AZURE_STORAGE_KEY'
+            secureValue: '[listKeys(resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\')), \'2023-05-01\').keys[0].value]'
+          }
+          {
+            name: 'STORAGE_ACCOUNT_NAME'
+            value: '[variables(\'scriptStorageAccountName\')]'
+          }
+          {
+            name: 'ASSET_CONTAINER_NAME'
+            value: '[variables(\'scriptContainerName\')]'
+          }
+          {
+            name: 'SCRIPT_BLOB_NAME'
+            value: '[variables(\'scriptBlobName\')]'
+          }
+          {
+            name: 'POST_CONFIG_SCRIPT'
+            value: '[variables(\'$fxv#0\')]'
+          }
+        ]
+        scriptContent: '[variables(\'$fxv#1\')]'
+        timeout: 'PT15M'
+        cleanupPreference: 'Always'
+        retentionInterval: 'P1D'
+        forceUpdateTag: '[parameters(\'internalBaseTimestamp\')]'
+      }
+      dependsOn: [
+        '[resourceId(\'Microsoft.Storage/storageAccounts/blobServices/containers\', variables(\'scriptStorageAccountName\'), \'default\', variables(\'scriptContainerName\'))]'
+        '[resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\'))]'
+      ]
+    }
+    {
+      type: 'Microsoft.HybridCompute/machines/runCommands'
+      apiVersion: '2024-07-10'
+      name: '[format(\'{0}/{1}\', parameters(\'VmName\'), parameters(\'RunCommandName\'))]'
+      location: '[parameters(\'Location\')]'
+      properties: {
+        asyncExecution: '[parameters(\'AsyncExecution\')]'
+        timeoutInSeconds: '[mul(add(add(parameters(\'ReadyTimeoutMinutes\'), mul(parameters(\'ApplyTimeoutMinutes\'), 2)), 50), 60)]'
+        source: {
+          scriptUri: '[format(\'{0}{1}/{2}?{3}\', reference(resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\')), \'2023-05-01\').primaryEndpoints.blob, variables(\'scriptContainerName\'), variables(\'scriptBlobName\'), listServiceSas(resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\')), \'2023-05-01\', variables(\'scriptSasRequest\')).serviceSasToken)]'
+        }
+        parameters: [
+          {
+            name: 'GHES_HOSTNAME'
+            value: '[parameters(\'GithubHostName\')]'
+          }
+          {
+            name: 'GHES_SUBDOMAIN_ISOLATION'
+            value: '[string(parameters(\'SubdomainIsolation\'))]'
+          }
+          {
+            name: 'GHES_SIGNUP_ENABLED'
+            value: '[string(parameters(\'SignupEnabled\'))]'
+          }
+          {
+            name: 'GHES_PUBLIC_PAGES'
+            value: '[string(parameters(\'PublicPages\'))]'
+          }
+          {
+            name: 'GHES_MANAGE_PORT'
+            value: '[string(parameters(\'ManagePort\'))]'
+          }
+          {
+            name: 'GHES_APPLY_TIMEOUT_MIN'
+            value: '[string(parameters(\'ApplyTimeoutMinutes\'))]'
+          }
+          {
+            name: 'GHES_READY_TIMEOUT_MIN'
+            value: '[string(parameters(\'ReadyTimeoutMinutes\'))]'
+          }
+          {
+            name: 'GHES_SKIP_APPLY'
+            value: '[string(parameters(\'SkipApply\'))]'
+          }
+          {
+            name: 'GHES_VERIFY'
+            value: '[string(parameters(\'Verify\'))]'
+          }
+          {
+            name: 'GHES_VERIFY_STRICT'
+            value: '[string(parameters(\'VerifyStrict\'))]'
+          }
+          {
+            name: 'GHES_KEYVAULT_URI'
+            value: '[parameters(\'KeyVaultUri\')]'
+          }
+          {
+            name: 'GHES_LICENSE_PART1_SECRET_NAME'
+            value: '[parameters(\'LicenseBase64Part1KeyName\')]'
+          }
+          {
+            name: 'GHES_LICENSE_PART2_SECRET_NAME'
+            value: '[parameters(\'LicenseBase64Part2KeyName\')]'
+          }
+          {
+            name: 'GHES_MGMT_PASSWORD_SECRET_NAME'
+            value: '[parameters(\'ManagementConsolePasswordSecretName\')]'
+          }
+          {
+            name: 'GHES_LDAP_HOST'
+            value: '[parameters(\'LdapHost\')]'
+          }
+          {
+            name: 'GHES_LDAP_PORT'
+            value: '[string(parameters(\'LdapPort\'))]'
+          }
+          {
+            name: 'GHES_LDAP_BASE'
+            value: '[parameters(\'LdapBaseDn\')]'
+          }
+          {
+            name: 'GHES_LDAP_BIND_DN'
+            value: '[parameters(\'LdapBindDn\')]'
+          }
+          {
+            name: 'GHES_LDAP_BIND_PASSWORD_SECRET_NAME'
+            value: '[parameters(\'LdapBindPasswordSecretName\')]'
+          }
+          {
+            name: 'GHES_LDAP_USER_GROUPS'
+            value: '[parameters(\'LdapUserGroups\')]'
+          }
+          {
+            name: 'GHES_LDAP_ADMIN_GROUP'
+            value: '[parameters(\'LdapAdminGroup\')]'
+          }
+          {
+            name: 'GHES_LDAP_UID'
+            value: '[parameters(\'LdapUid\')]'
+          }
+          {
+            name: 'GHES_LDAP_METHOD'
+            value: '[parameters(\'LdapMethod\')]'
+          }
+          {
+            name: 'GHES_TLS_CERT_SECRET_NAME'
+            value: '[parameters(\'TlsCertificateSecretName\')]'
+          }
+          {
+            name: 'GHES_TLS_KEY_SECRET_NAME'
+            value: '[parameters(\'TlsPrivateKeySecretName\')]'
+          }
+          {
+            name: 'GHES_TLS_CA_SECRET_NAME'
+            value: '[parameters(\'TlsCaSecretName\')]'
+          }
+          {
+            name: 'GHES_INSTALL_TLS_CA'
+            value: '[string(parameters(\'InstallTlsCa\'))]'
+          }
+          {
+            name: 'GHES_CONFIGURE_LDAP'
+            value: '[string(parameters(\'ConfigureLdap\'))]'
+          }
+          {
+            name: 'GHES_CONFIGURE_TLS'
+            value: '[string(parameters(\'ConfigureTls\'))]'
+          }
+          {
+            name: 'GHES_SSH_PUBLIC_KEY'
+            value: '[parameters(\'SshPublicKey\')]'
+          }
+          {
+            name: 'GHES_APPLY_POLL_SEC'
+            value: '15'
+          }
+          {
+            name: 'GHES_APPLY_IDLE_TIMEOUT_SEC'
+            value: '600'
+          }
+        ]
+      }
+      dependsOn: [
+        '[resourceId(\'Microsoft.Storage/storageAccounts/blobServices/containers\', variables(\'scriptStorageAccountName\'), \'default\', variables(\'scriptContainerName\'))]'
+        '[resourceId(\'Microsoft.Storage/storageAccounts\', variables(\'scriptStorageAccountName\'))]'
+        '[resourceId(\'Microsoft.Resources/deploymentScripts\', \'upload-ghes-post-config\')]'
+      ]
+    }
+  ]
 }
 
-resource adminPasswordSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  parent: keyVault
-  name: AdminPasswordSecretName
-  properties: {
-    value: AdminPassword
-    contentType: 'GHES VM administrator password'
-  }
+var keyVaultIdSegments = split(KeyVaultResourceId, '/')
+var keyVaultSubscriptionId = keyVaultIdSegments[2]
+var keyVaultResourceGroupName = keyVaultIdSegments[4]
+var keyVaultName = keyVaultIdSegments[8]
+var canonicalKeyVaultResourceId = '/subscriptions/${keyVaultSubscriptionId}/resourceGroups/${keyVaultResourceGroupName}/providers/Microsoft.KeyVault/vaults/${keyVaultName}'
+
+var createContext = empty(existingContextId)
+var contextIdParts = split(createContext ? resourceId('Microsoft.Edge/contexts', contextName) : existingContextId, '/')
+var existingContextSubscriptionId = contextIdParts[2]
+var existingContextResourceGroup = contextIdParts[4]
+var existingContextName = contextIdParts[8]
+var effectiveContextId = createContext ? resourceId('Microsoft.Edge/contexts', contextName) : existingContextId
+
+var LdapPort = LdapMethod == 'SSL' ? '636' : '389'
+
+resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroupName)
+  name: keyVaultName
 }
 
-resource managementConsolePasswordSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  parent: keyVault
-  name: ManagementConsolePasswordSecretName
-  properties: {
-    value: ManagementConsolePassword
-    contentType: 'GHES management-console password'
-  }
-}
-
-// Split the base64 license into two halves so each fits under Key Vault's
-// 25,600-character secret value limit (a real .ghl base64 is ~27 KB).
-var licenseLength = length(LicenseBase64)
-var licenseHalf = licenseLength / 2
-var licensePart1 = substring(LicenseBase64, 0, licenseHalf)
-var licensePart2 = substring(LicenseBase64, licenseHalf, licenseLength - licenseHalf)
-
-resource licensePart1Secret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  parent: keyVault
-  name: LicensePart1SecretName
-  properties: {
-    value: licensePart1
-    contentType: 'GHES license base64 (part 1 of 2)'
-  }
-}
-
-resource licensePart2Secret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  parent: keyVault
-  name: LicensePart2SecretName
-  properties: {
-    value: licensePart2
-    contentType: 'GHES license base64 (part 2 of 2)'
-  }
+resource clusterDeploymentSettings 'Microsoft.AzureStackHCI/clusters/deploymentSettings@2024-04-01' existing = {
+  name: '${clusterName}/default'
 }
 
 resource ghesTemplateSpec 'Microsoft.Resources/templateSpecs@2022-02-01' = {
   name: ghesSpecName
   location: Location
   properties: {
-    displayName: 'GitHub Enterprise Server on Azure Local'
-    description: 'Self-published GHES infrastructure template used by the Workload Orchestration solution.'
+    displayName: 'GitHub Enterprise Server infrastructure on Azure Local'
+    description: 'Stage 1 GHES infrastructure through Arc machine and VM instance creation.'
   }
 }
 
@@ -1056,15 +1115,29 @@ resource ghesTemplateSpecVersion 'Microsoft.Resources/templateSpecs/versions@202
   name: ghesSpecVersion
   location: Location
   properties: {
-    description: 'GHES image, logical network, VM, and post-configuration resources.'
+    description: 'Stage 1 GHES infrastructure through Arc machine and VM instance creation.'
     mainTemplate: ghesTemplate
   }
 }
 
-@description('Leave blank if tenant has no context.')
-param existingContextId string = ''
+resource ghesPostConfigTemplateSpec 'Microsoft.Resources/templateSpecs@2022-02-01' = {
+  name: ghesPostConfigSpecName
+  location: Location
+  properties: {
+    displayName: 'GitHub Enterprise Server post-configuration on Azure Local'
+    description: 'Stage 2 private script delivery and Arc Run Command template.'
+  }
+}
 
-var createContext = empty(existingContextId)
+resource ghesPostConfigTemplateSpecVersion 'Microsoft.Resources/templateSpecs/versions@2022-02-01' = {
+  parent: ghesPostConfigTemplateSpec
+  name: ghesPostConfigSpecVersion
+  location: Location
+  properties: {
+    description: 'Stage 2 private script storage, upload, SAS, and Arc Run Command resources.'
+    mainTemplate: ghesPostConfigTemplate
+  }
+}
 
 resource newContext 'Microsoft.Edge/contexts@2026-03-01' = if (createContext) {
   name: contextName
@@ -1086,24 +1159,12 @@ resource newContext 'Microsoft.Edge/contexts@2026-03-01' = if (createContext) {
   }
 }
 
-var contextIdParts = split(
-  createContext
-    ? resourceId('Microsoft.Edge/contexts', contextName)
-    : existingContextId,
-  '/'
-)
-var existingContextSubscriptionId = contextIdParts[2]
-var existingContextResourceGroup = contextIdParts[4]
-var existingContextName = contextIdParts[8]
-
 resource existingContext 'Microsoft.Edge/contexts@2026-03-01' existing = if (!createContext) {
-  name: existingContextName
   scope: resourceGroup(existingContextSubscriptionId, existingContextResourceGroup)
+  name: existingContextName
 }
 
-var existingCapabilities = createContext
-  ? []
-  : existingContext!.properties.capabilities
+var existingCapabilities = createContext ? [] : existingContext!.properties.capabilities
 var existingCapabilityNames = map(existingCapabilities, capability => capability.name)
 var mergedCapabilities = contains(existingCapabilityNames, infraCapabilityName)
   ? existingCapabilities
@@ -1114,10 +1175,7 @@ var mergedCapabilities = contains(existingCapabilityNames, infraCapabilityName)
         state: 'active'
       }
     ])
-
-var existingHierarchies = createContext
-  ? []
-  : existingContext!.properties.hierarchies
+var existingHierarchies = createContext ? [] : existingContext!.properties.hierarchies
 var effectiveHierarchies = empty(existingHierarchies)
   ? [
       {
@@ -1130,26 +1188,19 @@ var effectiveHierarchyName = last(effectiveHierarchies).name
 
 module updateExistingContext './BicepTemplates/ghes-all/update-context.bicep' = if (!createContext) {
   scope: resourceGroup(existingContextSubscriptionId, existingContextResourceGroup)
+  name: 'updateExistingContext-${uniqueString('updateExistingContext', deployment().name)}'
   params: {
     contextName: existingContextName
     location: createContext ? Location : existingContext!.location
-    tags: createContext ? {} : existingContext!.tags ?? {}
+    tags: createContext ? {} : (existingContext!.tags ?? {})
     capabilities: mergedCapabilities
     hierarchies: effectiveHierarchies
   }
 }
 
-var effectiveContextId = createContext
-  ? resourceId('Microsoft.Edge/contexts', contextName)
-  : existingContextId
-
 resource cloudTarget 'Microsoft.Edge/targets@2026-05-01-preview' = {
   name: cloudTargetName
   location: Location
-  dependsOn: [
-    newContext
-    updateExistingContext
-  ]
   properties: {
     capabilities: [
       infraCapabilityName
@@ -1159,15 +1210,16 @@ resource cloudTarget 'Microsoft.Edge/targets@2026-05-01-preview' = {
     displayName: 'Cloud Infrastructure Target'
     hierarchyLevel: effectiveHierarchyName
   }
+  dependsOn: [
+    newContext
+    updateExistingContext
+  ]
 }
 
 resource capabilityPropagationDelay 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
   name: 'ghes-capability-delay'
   location: Location
   kind: 'AzureCLI'
-  dependsOn: [
-    cloudTarget
-  ]
   properties: {
     azCliVersion: '2.89.1'
     scriptContent: 'sleep 5'
@@ -1176,21 +1228,25 @@ resource capabilityPropagationDelay 'Microsoft.Resources/deploymentScripts@2023-
     retentionInterval: 'P1D'
     forceUpdateTag: deployment().name
   }
+  dependsOn: [
+    cloudTarget
+  ]
 }
 
 resource ghesSolutionTemplate 'Microsoft.Edge/solutionTemplates@2026-03-01' = {
   name: ghesSolutionTemplateName
   location: Location
-  dependsOn: [
-    capabilityPropagationDelay
-  ]
   properties: {
-    description: 'GHES solution template with a private blob-backed post-configuration script.'
+    description: 'Stage 1 GHES infrastructure solution template.'
     capabilities: [
       infraCapabilityName
     ]
   }
+  dependsOn: [
+    capabilityPropagationDelay
+  ]
 
+  @onlyIfNotExists()
   resource solutionVersion 'versions@2026-05-01-preview' = {
     name: ghesSolutionTemplateVersionName
     properties: {
@@ -1217,25 +1273,10 @@ resource ghesSolutionTemplate 'Microsoft.Edge/solutionTemplates@2026-03-01' = {
           VmNamePrefix: VmNamePrefix
           KeyVaultId: keyVault.id
           AdminUsername: AdminUsername
-          AdminPasswordKeyName: adminPasswordSecret.name
+          AdminPasswordKeyName: AdminPasswordSecretName
           CPU: CPU
           Memory: Memory
-          NumberDataDisks: NumberDataDisks
           DiskSizeGB: DiskSizeGB
-          ManagementConsolePasswordKeyName: managementConsolePasswordSecret.name
-          GithubHostName: GithubHostName
-          GithubHostLabel: GithubHostLabel
-          LicenseBase64Part1KeyName: licensePart1Secret.name
-          LicenseBase64Part2KeyName: licensePart2Secret.name
-          SubdomainIsolation: SubdomainIsolation
-          SignupEnabled: SignupEnabled
-          PublicPages: PublicPages
-          ManagePort: ManagePort
-          ApplyTimeoutMinutes: ApplyTimeoutMinutes
-          ReadyTimeoutMinutes: ReadyTimeoutMinutes
-          SkipApply: SkipApply
-          AsyncExecution: AsyncExecution
-          RunCommandName: RunCommandName
         }
       }
       specification: {
@@ -1248,22 +1289,22 @@ resource ghesSolutionTemplate 'Microsoft.Edge/solutionTemplates@2026-03-01' = {
                 subscriptionId: subscription().subscriptionId
                 resourceGroupName: resourceGroup().name
                 name: ghesTemplateSpec.name
-                version: ghesTemplateSpecVersion.name
+                version: ghesSpecVersion
               }
             }
           }
         ]
       }
     }
+    dependsOn: [
+      ghesTemplateSpecVersion
+    ]
   }
 }
 
 resource ghesDeployment 'Microsoft.Edge/solutionDeployments@2026-05-01-preview' = {
   name: 'ghesDeployment'
   location: Location
-  dependsOn: [
-    ghesSolutionTemplate::solutionVersion
-  ]
   properties: {
     solutionTemplateProperties: {
       name: ghesSolutionTemplateName
@@ -1275,19 +1316,175 @@ resource ghesDeployment 'Microsoft.Edge/solutionDeployments@2026-05-01-preview' 
       ]
     }
   }
+  dependsOn: [
+    ghesSolutionTemplate::solutionVersion
+    keyVaultSecrets
+  ]
+}
+
+resource ghesPostConfigSolutionTemplate 'Microsoft.Edge/solutionTemplates@2026-03-01' = {
+  name: ghesPostConfigSolutionTemplateName
+  location: Location
+  properties: {
+    description: 'Stage 2 GHES private script delivery and post-configuration solution template.'
+    capabilities: [
+      infraCapabilityName
+    ]
+  }
+  dependsOn: [
+    capabilityPropagationDelay
+  ]
+
+  @onlyIfNotExists()
+  resource solutionVersion 'versions@2026-05-01-preview' = {
+    name: ghesPostConfigSolutionTemplateVersionName
+    properties: {
+      configurations: {
+        configs: {
+          Location: Location
+          VmName: VmName
+          KeyVaultUri: keyVault.properties.vaultUri
+          LicenseBase64Part1KeyName: LicensePart1SecretName
+          LicenseBase64Part2KeyName: LicensePart2SecretName
+          GithubHostName: !empty(GithubHostName)
+            ? GithubHostName
+            : '${GithubHostLabel}.${clusterDeploymentSettings.properties.deploymentConfiguration.scaleUnits[0].deploymentData.domainFqdn}'
+          SubdomainIsolation: SubdomainIsolation
+          SignupEnabled: SignupEnabled
+          PublicPages: PublicPages
+          ManagePort: ManagePort
+          ApplyTimeoutMinutes: ApplyTimeoutMinutes
+          ReadyTimeoutMinutes: ReadyTimeoutMinutes
+          SkipApply: SkipApply
+          AsyncExecution: AsyncExecution
+          RunCommandName: RunCommandName
+          ManagementConsolePasswordSecretName: ManagementConsolePasswordSecretName
+          LdapHost: DomainController
+          LdapPort: LdapPort
+          LdapBaseDn: LdapBaseDomainName
+          LdapBindDn: GHESAdminUsername
+          LdapBindPasswordSecretName: empty(GHESAdminPassword) ? '' : LdapBindPasswordSecretName
+          LdapUserGroups: LdapUserGroups
+          LdapAdminGroup: LdapAdminGroup
+          LdapUid: LdapUid
+          LdapMethod: LdapMethod
+          TlsCertificateSecretName: empty(TlsCertificateBase64) ? '' : TlsCertificateSecretName
+          TlsPrivateKeySecretName: empty(TlsPrivateKeyBase64) ? '' : TlsPrivateKeySecretName
+          TlsCaSecretName: empty(TlsCaBase64) ? '' : TlsCaSecretName
+          InstallTlsCa: (!empty(TlsCertificateBase64) || !empty(TlsPrivateKeyBase64)) && !empty(TlsCaBase64)
+          Verify: Verify
+          VerifyStrict: VerifyStrict
+          SshPublicKey: SshPublicKey
+          ConfigureLdap: !empty(DomainController) || !empty(LdapBaseDomainName) || !empty(GHESAdminUsername) || !empty(GHESAdminPassword) || !empty(LdapUserGroups)
+          ConfigureTls: !empty(TlsCertificateBase64) || !empty(TlsPrivateKeyBase64)
+        }
+      }
+      specification: {
+        components: [
+          {
+            name: 'ghesPostConfig'
+            type: 'armtemplate'
+            properties: {
+              template: {
+                subscriptionId: subscription().subscriptionId
+                resourceGroupName: resourceGroup().name
+                name: ghesPostConfigTemplateSpec.name
+                version: ghesPostConfigSpecVersion
+              }
+            }
+          }
+        ]
+      }
+    }
+    dependsOn: [
+      ghesPostConfigTemplateSpecVersion
+    ]
+  }
+}
+
+module keyVaultSecrets './BicepTemplates/ghes-all/key-vault-secrets.bicep' = {
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroupName)
+  name: 'ghes-secrets'
+  params: {
+    adminPassword: AdminPassword
+    managementConsolePassword: GithubManagementConsolePassword
+    licenseBase64: LicenseBase64
+    adminPasswordSecretName: AdminPasswordSecretName
+    managementConsolePasswordSecretName: ManagementConsolePasswordSecretName
+    licensePart1SecretName: LicensePart1SecretName
+    licensePart2SecretName: LicensePart2SecretName
+    keyVaultName: keyVaultName
+    ldapBindPassword: GHESAdminPassword
+    tlsCertificateBase64: TlsCertificateBase64
+    tlsPrivateKeyBase64: TlsPrivateKeyBase64
+    tlsCaBase64: TlsCaBase64
+    ldapBindPasswordSecretName: LdapBindPasswordSecretName
+    tlsCertificateSecretName: TlsCertificateSecretName
+    tlsPrivateKeySecretName: TlsPrivateKeySecretName
+    tlsCaSecretName: TlsCaSecretName
+  }
+}
+
+// The Arc machine identity is available only after the infrastructure deployment.
+module deferredKeyVaultRbac './BicepTemplates/ghes-all/key-vault-rbac.bicep' = {
+  scope: resourceGroup(keyVaultSubscriptionId, keyVaultResourceGroupName)
+  name: 'ghes-deferred-key-vault-rbac'
+  params: {
+    keyVaultName: keyVaultName
+    machineName: VmName
+    machineSubscriptionId: subscription().subscriptionId
+    machineResourceGroupName: resourceGroup().name
+    roleDefinitionId: keyVaultSecretsUserRoleDefinitionId
+  }
+  dependsOn: [
+    ghesDeployment
+  ]
+}
+
+resource ghesPostConfigDeployment 'Microsoft.Edge/solutionDeployments@2026-05-01-preview' = {
+  name: 'ghes-postconfig-deploy'
+  location: Location
+  properties: {
+    solutionTemplateProperties: {
+      name: ghesPostConfigSolutionTemplateName
+      version: ghesPostConfigSolutionTemplateVersionName
+    }
+    targetProperties: {
+      targetIds: [
+        cloudTarget.id
+      ]
+    }
+  }
+  dependsOn: [
+    deferredKeyVaultRbac
+    ghesPostConfigSolutionTemplate::solutionVersion
+  ]
 }
 
 @description('Resource ID of the Key Vault containing the GHES passwords.')
-output keyVaultResourceId string = keyVault.id
+output keyVaultResourceId string = canonicalKeyVaultResourceId
 
 @description('URI of the Key Vault containing the GHES passwords.')
 output keyVaultUri string = keyVault.properties.vaultUri
 
-@description('Resource ID of the GHES Template Spec version created by this deployment.')
-output templateSpecVersionId string = ghesTemplateSpecVersion.id
+@description('Resource ID of the stage 1 infrastructure Template Spec version.')
+output infrastructureTemplateSpecVersionId string = ghesTemplateSpecVersion.id
 
-@description('Resource ID of the Workload Orchestration Solution Deployment.')
-output solutionDeploymentId string = ghesDeployment.id
+@description('Resource ID of the stage 2 post-configuration Template Spec version.')
+output postConfigTemplateSpecVersionId string = resourceId(
+  'Microsoft.Resources/templateSpecs/versions',
+  ghesPostConfigSpecName,
+  ghesSpecVersion
+)
+
+@description('Resource ID of the stage 1 infrastructure Solution Deployment.')
+output infrastructureSolutionDeploymentId string = ghesDeployment.id
+
+@description('Resource ID of the stage 2 post-configuration Solution Deployment.')
+output postConfigSolutionDeploymentId string = ghesPostConfigDeployment.id
+
+@description('Resource ID of the embedded-template post-configuration Run Command.')
+output runCommandResourceId string = resourceId('Microsoft.HybridCompute/machines/runCommands', VmName, RunCommandName)
 
 @description('Resource ID of the Microsoft.Edge context used by the cloud target.')
 output contextResourceId string = effectiveContextId

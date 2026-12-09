@@ -1,0 +1,87 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "existingContextId": {
+      "value": ""
+    },
+    "clusterName": {
+      "value": ""
+    },
+    "LocalSharePath": {
+      "value": ""
+    },
+    "StoragePathId": {
+      "value": ""
+    },
+    "LogicalNetworkName": {
+      "value": ""
+    },
+    "StartIp": {
+      "value": ""
+    },
+    "EndIp": {
+      "value": ""
+    },
+    "VmName": {
+      "value": ""
+    },
+    "AdminUsername": {
+      "value": ""
+    },
+    "AdminPassword": {
+      "value": ""
+    },
+    "CPU": {
+      "value": 16
+    },
+    "Memory": {
+      "value": 32768
+    },
+    "DiskSizeGB": {
+      "value": 500
+    },
+    "KeyVaultResourceId": {
+      "value": ""
+    },
+    "GithubManagementConsolePassword": {
+      "value": ""
+    },
+    "LicenseBase64": {
+      "value": ""
+    },
+    "DomainController": {
+      "value": ""
+    },
+    "LdapBaseDomainName": {
+      "value": ""
+    },
+    "GHESAdminUsername": {
+      "value": ""
+    },
+    "GHESAdminPassword": {
+      "value": ""
+    },
+    "LdapUserGroups": {
+      "value": ""
+    },
+    "LdapAdminGroup": {
+      "value": ""
+    },
+    "LdapMethod": {
+      "value": "SSL"
+    },
+    "TlsCertificateBase64": {
+      "value": ""
+    },
+    "TlsPrivateKeyBase64": {
+      "value": ""
+    },
+    "TlsCaBase64": {
+      "value": ""
+    },
+    "SshPublicKey": {
+      "value": ""
+    }
+  }
+}

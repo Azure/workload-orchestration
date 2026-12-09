@@ -1,0 +1,1947 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.48.1.52935",
+      "templateHash": "10265839267620064316"
+    }
+  },
+  "parameters": {
+    "clusterName": {
+      "type": "string",
+      "metadata": {
+        "description": "Azure Local cluster name"
+      }
+    },
+    "LocalSharePath": {
+      "type": "string",
+      "metadata": {
+        "description": "Required cluster-local path to the source GHES VHDX."
+      }
+    },
+    "StoragePathId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the Azure Local storage container used by the image and VM configuration."
+      }
+    },
+    "LogicalNetworkName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the logical network resource."
+      }
+    },
+    "StartIp": {
+      "type": "string",
+      "metadata": {
+        "description": "Static IP assigned to GHES and the start of the workload IP pool."
+      }
+    },
+    "EndIp": {
+      "type": "string",
+      "metadata": {
+        "description": "End of the workload IP pool."
+      }
+    },
+    "VmName": {
+      "type": "string",
+      "metadata": {
+        "description": "Required name of the GHES virtual machine and Arc machine."
+      }
+    },
+    "AdminUsername": {
+      "type": "string",
+      "metadata": {
+        "description": "Administrator username for the GHES VM."
+      }
+    },
+    "AdminPassword": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Administrator password."
+      }
+    },
+    "CPU": {
+      "type": "int",
+      "allowedValues": [
+        4,
+        8,
+        16,
+        32
+      ],
+      "minValue": 4,
+      "maxValue": 32,
+      "metadata": {
+        "description": "Number of virtual processors assigned to the VM. Input values: 4, 8, 16 or 32 vCPUs."
+      }
+    },
+    "Memory": {
+      "type": "int",
+      "minValue": 32768,
+      "maxValue": 131072,
+      "metadata": {
+        "description": "Memory assigned to the VM in MB. Supported range: 32768-131072 MB."
+      }
+    },
+    "DiskSizeGB": {
+      "type": "int",
+      "minValue": 500,
+      "metadata": {
+        "description": "Size of each data disk in GB. Minimum value is 500"
+      }
+    },
+    "KeyVaultResourceId": {
+      "type": "string",
+      "minLength": 80,
+      "metadata": {
+        "description": "Canonical ARM resource ID of an existing RBAC-enabled Key Vault. The vault may be in any resource group or subscription in the same Entra tenant."
+      }
+    },
+    "GithubManagementConsolePassword": {
+      "type": "securestring",
+      "metadata": {
+        "description": "GitHub Management Console password."
+      }
+    },
+    "LicenseBase64": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Base64-encoded GHES .ghl license file."
+      }
+    },
+    "existingContextId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Leave blank if tenant has no context."
+      }
+    },
+    "DomainController": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional domain controller DNS hostname, e.g. dc01.corp.contoso.com. Do not include a scheme or port. LDAP configuration requires the complete set."
+      }
+    },
+    "LdapBaseDomainName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional LDAP base domain name in distinguished-name format, e.g. DC=corp,DC=contoso,DC=com for corp.contoso.com. To scope searches to an OU, use OU=Employees,DC=corp,DC=contoso,DC=com."
+      }
+    },
+    "GHESAdminUsername": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional AD account used by GHES to query LDAP. Supply its UPN, e.g. ghesadmin@corp.contoso.com, or full distinguished name. This is not the VM or Management Console username."
+      }
+    },
+    "GHESAdminPassword": {
+      "type": "securestring",
+      "defaultValue": "",
+      "maxLength": 4096,
+      "metadata": {
+        "description": "Optional password for the AD account in GHESAdminUsername; written to Key Vault only when supplied. This is not the VM or Management Console password."
+      }
+    },
+    "LdapUserGroups": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional comma-separated LDAP groups."
+      }
+    },
+    "LdapAdminGroup": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional LDAP site-admin group."
+      }
+    },
+    "LdapMethod": {
+      "type": "string",
+      "defaultValue": "SSL",
+      "allowedValues": [
+        "Plain",
+        "SSL"
+      ],
+      "metadata": {
+        "description": "LDAP connection method. SSL uses port 636; Plain uses port 389. The port is set automatically."
+      }
+    },
+    "TlsCertificateBase64": {
+      "type": "securestring",
+      "defaultValue": "",
+      "maxLength": 24000,
+      "metadata": {
+        "description": "Optional base64 PEM TLS certificate/full chain; written to Key Vault only when supplied."
+      }
+    },
+    "TlsPrivateKeyBase64": {
+      "type": "securestring",
+      "defaultValue": "",
+      "maxLength": 24000,
+      "metadata": {
+        "description": "Optional base64 unencrypted RSA private key; written to Key Vault only when supplied."
+      }
+    },
+    "TlsCaBase64": {
+      "type": "securestring",
+      "defaultValue": "",
+      "maxLength": 24000,
+      "metadata": {
+        "description": "Optional base64 PEM CA, processed only with TLS."
+      }
+    },
+    "SshPublicKey": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional single OpenSSH public key."
+      }
+    }
+  },
+  "variables": {
+    "$fxv#0": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+      "contentVersion": "1.0.0.0",
+      "metadata": {
+        "_generator": {
+          "name": "bicep",
+          "version": "0.48.1.52935",
+          "templateHash": "13898011410630063581"
+        }
+      },
+      "parameters": {
+        "Location": {
+          "type": "string"
+        },
+        "VmName": {
+          "type": "string"
+        },
+        "KeyVaultUri": {
+          "type": "string"
+        },
+        "LicenseBase64Part1KeyName": {
+          "type": "string"
+        },
+        "LicenseBase64Part2KeyName": {
+          "type": "string"
+        },
+        "GithubHostName": {
+          "type": "string"
+        },
+        "SubdomainIsolation": {
+          "type": "bool",
+          "defaultValue": false
+        },
+        "SignupEnabled": {
+          "type": "bool",
+          "defaultValue": false
+        },
+        "PublicPages": {
+          "type": "bool",
+          "defaultValue": false
+        },
+        "ManagePort": {
+          "type": "int",
+          "defaultValue": 8443
+        },
+        "ApplyTimeoutMinutes": {
+          "type": "int",
+          "defaultValue": 180
+        },
+        "ReadyTimeoutMinutes": {
+          "type": "int",
+          "defaultValue": 30
+        },
+        "SkipApply": {
+          "type": "bool",
+          "defaultValue": false,
+          "allowedValues": [
+            false
+          ]
+        },
+        "AsyncExecution": {
+          "type": "bool",
+          "defaultValue": false
+        },
+        "RunCommandName": {
+          "type": "string",
+          "defaultValue": "ghes-postconfig"
+        },
+        "internalBaseTimestamp": {
+          "type": "string",
+          "defaultValue": "[[utcNow()]"
+        },
+        "ManagementConsolePasswordSecretName": {
+          "type": "string"
+        },
+        "LdapHost": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "LdapPort": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "LdapBaseDn": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "LdapBindDn": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "LdapBindPasswordSecretName": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "LdapUserGroups": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "LdapAdminGroup": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "LdapUid": {
+          "type": "string",
+          "defaultValue": "sAMAccountName",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "LdapMethod": {
+          "type": "string",
+          "defaultValue": "SSL",
+          "allowedValues": [
+            "Plain",
+            "SSL"
+          ]
+        },
+        "TlsCertificateSecretName": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "TlsPrivateKeySecretName": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "TlsCaSecretName": {
+          "type": "string",
+          "defaultValue": ""
+        },
+        "InstallTlsCa": {
+          "type": "bool",
+          "defaultValue": false
+        },
+        "Verify": {
+          "type": "bool",
+          "defaultValue": true
+        },
+        "VerifyStrict": {
+          "type": "bool",
+          "defaultValue": false
+        },
+        "ConfigureLdap": {
+          "type": "bool",
+          "defaultValue": false
+        },
+        "ConfigureTls": {
+          "type": "bool",
+          "defaultValue": false
+        },
+        "SshPublicKey": {
+          "type": "string",
+          "defaultValue": ""
+        }
+      },
+      "variables": {
+        "$fxv#0": "#!/usr/bin/env bash\n# =============================================================================\n# post-config.sh  -  GHES on Azure Local on-box post-configuration (Phase 2b).\n#\n# Runs ON the GitHub Enterprise Server appliance, as root, via the Azure Arc\n# managed Run Command (Microsoft.HybridCompute/machines/runCommands). It drives\n# the documented Manage API surface + native ghe-* CLI - the same surface the\n# PowerShell toolkit uses - so no external bootstrap VM/SSH is required:\n#\n#   POST /manage/v1/config/init      multipart: license=@<file>, password=<mgmt>   -> 202\n#   PUT  /manage/v1/config/settings  basic auth api_key:<mgmt>, JSON body          -> stage\n#   ghe-config-apply                 on-box, root                                  -> apply\n#\n# Run Command provides non-secret settings, a Key Vault URI, and secret names\n# as environment variables. Secret values are fetched on-box with the Arc\n# managed identity and are never echoed.\n#\n# SCOPE (Option 1, validation): license + management-console password, core\n# settings (hostname, subdomain isolation), two blocking config-apply passes,\n# optional SSH public-key upload, cloud-init disable, an on-box endpoint\n# self-verify (curl localhost) after the final apply, OPTIONAL LDAP auth-mode\n# (auth_mode=ldap) when LDAP parameters are supplied, and OPTIONAL BYO TLS\n# certificate (ghe-ssl-certificate-setup) when GHES_TLS_CERT_B64/KEY_B64 are set.\n# NOT done here (kept MANUAL by decision): Active Directory objects and DNS\n# records. Configure those out-of-band before this runs (the LDAP bind account\n# and groups must already exist).\n# =============================================================================\nset -uo pipefail\numask 077\n\n# ---- Required tools: fail before file creation or network/appliance calls ----\nfor required_command in curl jq; do\n    command -v \"$required_command\" >/dev/null 2>&1 || {\n        printf '[post-config] ERROR: required command not found: %s. No configuration performed.\\n' \"$required_command\" >&2\n        exit 1\n    }\ndone\nif [[ \"${GHES_SKIP_APPLY:-false}\" != [tT][rR][uU][eE] ||\n      \"${GHES_CONFIGURE_TLS:-false}\" == [tT][rR][uU][eE] ]]; then\n    command -v timeout >/dev/null 2>&1 || {\n        printf '[post-config] ERROR: configuration applies or custom TLS require command: timeout. No configuration performed.\\n' >&2\n        exit 1\n    }\n    timeout --version 2>/dev/null | grep -q 'GNU coreutils' || {\n        printf '[post-config] ERROR: configuration applies or custom TLS require GNU-compatible timeout. No configuration performed.\\n' >&2\n        exit 1\n    }\nfi\ncase \"${GHES_CONFIGURE_TLS:-false}\" in\n    [tT][rR][uU][eE])\n        command -v openssl >/dev/null 2>&1 || {\n            printf '[post-config] ERROR: custom TLS requires command: openssl. No configuration performed.\\n' >&2\n            exit 1\n        }\n        ;;\nesac\nunset required_command\n\n# ---- Inputs (environment variables from Run Command parameters) -------------\nGHES_HOSTNAME=\"${GHES_HOSTNAME:-}\"                       # required, e.g. githubenterpriselocal.<domain>\nGHES_MGMT_PASSWORD=\"\"                                  # fetched from Key Vault\nGHES_LICENSE_B64=\"\"                                    # joined from two Key Vault secrets\nGHES_SUBDOMAIN_ISOLATION=\"${GHES_SUBDOMAIN_ISOLATION:-false}\"\nGHES_SIGNUP_ENABLED=\"${GHES_SIGNUP_ENABLED:-false}\"\nGHES_PUBLIC_PAGES=\"${GHES_PUBLIC_PAGES:-false}\"\nGHES_MANAGE_PORT=\"${GHES_MANAGE_PORT:-8443}\"\nGHES_APPLY_TIMEOUT_MIN=\"${GHES_APPLY_TIMEOUT_MIN:-120}\"  # cap on ghe-config-apply\nGHES_READY_TIMEOUT_MIN=\"${GHES_READY_TIMEOUT_MIN:-30}\"   # wait for Manage API + initial apply\nGHES_SKIP_APPLY=\"${GHES_SKIP_APPLY:-false}\"              # stage settings only (no apply)\nGHES_VERIFY=\"${GHES_VERIFY:-true}\"                       # run on-box endpoint self-verify after apply\nGHES_VERIFY_STRICT=\"${GHES_VERIFY_STRICT:-false}\"        # make a failed self-verify fatal (default: warn only)\nGHES_APPLY_POLL_SEC=\"${GHES_APPLY_POLL_SEC:-15}\"         # log polling cadence while waiting for ghe-config-apply\nGHES_APPLY_IDLE_TIMEOUT_SEC=\"${GHES_APPLY_IDLE_TIMEOUT_SEC:-600}\" # max settle wait for no apply process\nGHES_KEYVAULT_URI=\"${GHES_KEYVAULT_URI:-}\"\nGHES_LICENSE_PART1_SECRET_NAME=\"${GHES_LICENSE_PART1_SECRET_NAME:-}\"\nGHES_LICENSE_PART2_SECRET_NAME=\"${GHES_LICENSE_PART2_SECRET_NAME:-}\"\nGHES_MGMT_PASSWORD_SECRET_NAME=\"${GHES_MGMT_PASSWORD_SECRET_NAME:-}\"\nGHES_LDAP_BIND_PASSWORD_SECRET_NAME=\"${GHES_LDAP_BIND_PASSWORD_SECRET_NAME:-}\"\nGHES_TLS_CERT_SECRET_NAME=\"${GHES_TLS_CERT_SECRET_NAME:-}\"\nGHES_TLS_KEY_SECRET_NAME=\"${GHES_TLS_KEY_SECRET_NAME:-}\"\nGHES_TLS_CA_SECRET_NAME=\"${GHES_TLS_CA_SECRET_NAME:-}\"\nGHES_CONFIGURE_LDAP=\"${GHES_CONFIGURE_LDAP:-false}\"\nGHES_CONFIGURE_TLS=\"${GHES_CONFIGURE_TLS:-false}\"\nGHES_INSTALL_TLS_CA=\"${GHES_INSTALL_TLS_CA:-false}\"\n\n# Optional LDAP (auth_mode=ldap), configured on-box in the same settings PUT. Supply GHES_LDAP_HOST +\n# base DN + bind DN/password + user groups to enable; leave GHES_LDAP_HOST empty to skip (LDAP then\n# stays out-of-band / via the PowerShell Invoke-GhesLdapConfigurationViaRest cmdlet).\nGHES_LDAP_HOST=\"${GHES_LDAP_HOST:-}\"\nGHES_LDAP_PORT=\"${GHES_LDAP_PORT:-}\"\nGHES_LDAP_BASE=\"${GHES_LDAP_BASE:-}\"                     # base DN, e.g. DC=corp,DC=contoso,DC=com\nGHES_LDAP_BIND_DN=\"${GHES_LDAP_BIND_DN:-}\"\nGHES_LDAP_BIND_PASSWORD=\"\"                             # fetched only when LDAP is requested\nGHES_LDAP_USER_GROUPS=\"${GHES_LDAP_USER_GROUPS:-}\"       # comma-separated group names allowed to sign in\nGHES_LDAP_ADMIN_GROUP=\"${GHES_LDAP_ADMIN_GROUP:-}\"       # group whose members become site admins\nGHES_LDAP_UID=\"${GHES_LDAP_UID:-sAMAccountName}\"\nGHES_LDAP_METHOD=\"${GHES_LDAP_METHOD:-SSL}\"              # Plain or SSL\n\n# Optional SSH public key upload to GHES Manage API (/manage/v1/access/ssh).\nGHES_SSH_PUBLIC_KEY=\"${GHES_SSH_PUBLIC_KEY:-}\"          # OpenSSH-format public key\nGHES_SSH_PUBLIC_KEY_B64=\"${GHES_SSH_PUBLIC_KEY_B64:-}\"  # base64(OpenSSH public key)\n\n# Optional BYO TLS certificate for the appliance's HTTPS endpoint. Supply GHES_TLS_CERT_B64 +\n# GHES_TLS_KEY_B64 (both base64 PEM) to replace the auto-generated self-signed cert with a real one\n# via ghe-ssl-certificate-setup, staged before ghe-config-apply so the apply activates it. For\n# subdomain isolation the cert must carry a *.<host> wildcard SAN. Leave GHES_TLS_CERT_B64 empty to\n# keep the appliance's self-signed cert. GHES_TLS_CA_B64 optionally installs a trusted root/chain.\nGHES_TLS_CERT_B64=\"\"                                   # fetched only when TLS is requested\nGHES_TLS_KEY_B64=\"\"                                    # fetched only when TLS is requested\nGHES_TLS_CA_B64=\"\"                                     # fetched only when CA installation is requested\nGHES_TLS_CERT_PATH=\"${GHES_TLS_CERT_PATH:-/etc/ssl/certs/ghe.crt}\"\nGHES_TLS_KEY_PATH=\"${GHES_TLS_KEY_PATH:-/etc/ssl/private/ghe.key}\"\n\nlog()  { printf '%s [post-config] %s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$*\"; }\ndie()  { log \"ERROR: $*\"; cleanup; exit 1; }\ncleanup() {\n    rm -f \"${LIC_FILE:-}\" \"${PW_FILE:-}\" \"${INIT_OUT:-}\" \"${SETTINGS_OUT:-}\" \"${SSH_OUT:-}\" \\\n        \"${CERT_FILE:-}\" \"${KEY_FILE:-}\" \"${CA_FILE:-}\" \"${COMBINED_FILE:-}\" \\\n        \"${HIMDS_HEADERS:-}\" \"${TOKEN_OUT:-}\" \"${SECRET_OUT:-}\" 2>/dev/null || true\n    unset ACCESS_TOKEN HIMDS_CHALLENGE LICENSE_PART1 LICENSE_PART2 GHES_MGMT_PASSWORD GHES_LICENSE_B64 GHES_LDAP_BIND_PASSWORD GHES_TLS_CERT_B64 GHES_TLS_KEY_B64 GHES_TLS_CA_B64\n}\ntrap cleanup EXIT\n\nLIC_FILE=\"$(mktemp /tmp/ghes-license.XXXXXX.ghl)\" || die \"could not create license temporary file.\"\nPW_FILE=\"$(mktemp /tmp/ghes-pw.XXXXXX)\" || die \"could not create management-password temporary file.\"\nINIT_OUT=\"$(mktemp /tmp/ghes-init.XXXXXX.out)\" || die \"could not create initialization-response temporary file.\"\nSETTINGS_OUT=\"$(mktemp /tmp/ghes-settings.XXXXXX.out)\" || die \"could not create settings-response temporary file.\"\nSSH_OUT=\"$(mktemp /tmp/ghes-ssh.XXXXXX.out)\" || die \"could not create SSH-response temporary file.\"\nCERT_FILE=\"$(mktemp /tmp/ghes-tls.XXXXXX.crt)\" || die \"could not create TLS-certificate temporary file.\"\nKEY_FILE=\"$(mktemp /tmp/ghes-tls.XXXXXX.key)\" || die \"could not create TLS-key temporary file.\"\nCA_FILE=\"$(mktemp /tmp/ghes-tls.XXXXXX.ca)\" || die \"could not create TLS-CA temporary file.\"\nCOMBINED_FILE=\"$(mktemp /tmp/ghes-tls.XXXXXX.pem)\" || die \"could not create combined-PEM temporary file.\"\nHIMDS_HEADERS=\"$(mktemp /tmp/ghes-himds-headers.XXXXXX.out)\" || die \"could not create Arc HIMDS-header temporary file.\"\nTOKEN_OUT=\"$(mktemp /tmp/ghes-token.XXXXXX.json)\" || die \"could not create Arc token-response temporary file.\"\nSECRET_OUT=\"$(mktemp /tmp/ghes-secret.XXXXXX.json)\" || die \"could not create Key Vault-response temporary file.\"\nHIMDS_ENDPOINT=\"http://127.0.0.1:40342/metadata/identity/oauth2/token\"\nKEYVAULT_RESOURCE=\"https://vault.azure.net\"\nHIMDS_API_VERSION=\"2020-06-01\"\nKEYVAULT_API_VERSION=\"7.4\"\nACCESS_TOKEN=\"\"; HIMDS_CHALLENGE=\"\"\n\nlc() { printf '%s' \"$1\" | tr '[:upper:]' '[:lower:]'; }\n\n# Existing builders add quotes; return only the escaped JSON string contents.\njson_escape() { printf '%s' \"$1\" | jq -Rsr 'tojson | .[1:-1]' 2>/dev/null; }\n\n# Build a JSON array of strings from a comma-separated list (trims spaces, skips empty items).\njson_str_array() {\n    local csv=$1 out='' first=1 item esc oldifs=$IFS\n    IFS=','\n    for item in $csv; do\n        IFS=$oldifs\n        item=\"${item#\"${item%%[![:space:]]*}\"}\"; item=\"${item%\"${item##*[![:space:]]}\"}\"\n        if [[ -n \"$item\" ]]; then\n            esc=$(json_escape \"$item\") || return 1\n            if [[ $first -eq 1 ]]; then out=\"\\\"$esc\\\"\"; first=0; else out=\"$out,\\\"$esc\\\"\"; fi\n        fi\n        IFS=','\n    done\n    IFS=$oldifs\n    printf '[%s]' \"$out\"\n}\n\n# Build the ldap settings object for the Manage API (mirrors the PowerShell ConvertTo-GhesLdapSettings shape).\n# base is a single DN (which itself contains commas) -> wrap as a one-element array, not CSV-split.\nbuild_ldap_json() {\n    local host base uid bind_dn password method user_groups admin_group\n    host=$(json_escape \"$GHES_LDAP_HOST\") || return 1\n    base=$(json_escape \"$GHES_LDAP_BASE\") || return 1\n    uid=$(json_escape \"$GHES_LDAP_UID\") || return 1\n    bind_dn=$(json_escape \"$GHES_LDAP_BIND_DN\") || return 1\n    password=$(json_escape \"$GHES_LDAP_BIND_PASSWORD\") || return 1\n    method=$(json_escape \"$LMETHOD\") || return 1\n    user_groups=$(json_str_array \"$GHES_LDAP_USER_GROUPS\") || return 1\n    admin_group=$(json_escape \"$GHES_LDAP_ADMIN_GROUP\") || return 1\n    printf '{\"host\":\"%s\",\"port\":%s,\"base\":[\"%s\"],\"uid\":\"%s\",\"bind_dn\":\"%s\",\"password\":\"%s\",\"method\":\"%s\",\"user_groups\":%s,\"admin_group\":\"%s\",\"sync_enabled\":true}' \\\n        \"$host\" \"$GHES_LDAP_PORT\" \"$base\" \"$uid\" \"$bind_dn\" \"$password\" \"$method\" \"$user_groups\" \"$admin_group\"\n}\n\n# ---- Preconditions ----------------------------------------------------------\n[[ \"${EUID:-$(id -u)}\" -eq 0 ]] || die \"must run as root (Arc Linux Run Command runs as root by default).\"\ncommand -v ghe-config-apply >/dev/null 2>&1 || die \"ghe-config-apply not found - this does not look like a GHES appliance.\"\n[[ -n \"$GHES_HOSTNAME\" ]]      || die \"GHES_HOSTNAME is required.\"\n\n# ---- Key Vault input adapter ------------------------------------------------\nfor v in GHES_KEYVAULT_URI GHES_LICENSE_PART1_SECRET_NAME GHES_LICENSE_PART2_SECRET_NAME GHES_MGMT_PASSWORD_SECRET_NAME; do\n    [[ -n \"${!v}\" ]] || die \"$v is required.\"\ndone\nfor v in GHES_CONFIGURE_LDAP GHES_CONFIGURE_TLS GHES_INSTALL_TLS_CA; do\n    printf -v \"$v\" '%s' \"$(lc \"${!v}\")\"\n    [[ \"${!v}\" == \"true\" || \"${!v}\" == \"false\" ]] || die \"$v must be true or false.\"\ndone\nif [[ \"$GHES_CONFIGURE_LDAP\" == \"true\" ]]; then\n    for v in GHES_LDAP_HOST GHES_LDAP_BASE GHES_LDAP_BIND_DN GHES_LDAP_USER_GROUPS GHES_LDAP_BIND_PASSWORD_SECRET_NAME; do\n        [[ -n \"${!v}\" ]] || die \"$v is required when LDAP is requested.\"\n    done\nfi\nif [[ \"$GHES_CONFIGURE_TLS\" == \"true\" ]]; then\n    [[ -n \"$GHES_TLS_CERT_SECRET_NAME\" && -n \"$GHES_TLS_KEY_SECRET_NAME\" ]] \\\n        || die \"TLS certificate and key secret names are both required.\"\nfi\nif [[ \"$GHES_INSTALL_TLS_CA\" == \"true\" ]]; then\n    [[ \"$GHES_CONFIGURE_TLS\" == \"true\" && -n \"$GHES_TLS_CA_SECRET_NAME\" ]] \\\n        || die \"CA installation requires TLS and a CA secret name.\"\nfi\n[[ \"$(lc \"$GHES_KEYVAULT_URI\")\" =~ ^https://[A-Za-z0-9-]+[.]vault[.]azure[.]net(:443)?/?$ ]] \\\n    || die \"Invalid Key Vault URI.\"\n\nget_json_string() {\n    jq -esjr --arg field \"$2\" \\\n        'select(length == 1) | .[0][$field] | select(type == \"string\" and length > 0)' \\\n        \"$1\" 2>/dev/null\n}\n\nhimds_status=$(curl -sS -D \"$HIMDS_HEADERS\" -o /dev/null -w '%{http_code}' \\\n    --connect-timeout 5 --max-time 15 -H 'Metadata: true' --get \\\n    --data-urlencode \"api-version=${HIMDS_API_VERSION}\" \\\n    --data-urlencode \"resource=${KEYVAULT_RESOURCE}\" \"$HIMDS_ENDPOINT\" 2>/dev/null || echo 000)\nhimds_status=\"${himds_status: -3}\"\n[[ \"$himds_status\" == \"401\" ]] || die \"Arc HIMDS challenge request failed (HTTP ${himds_status}).\"\nchallenge_file=\"\"\nquoted_realm='^\"([^\"]+)\"[[:space:]]*$'\nplain_realm='^([^[:space:]]+)[[:space:]]*$'\nwhile IFS= read -r header || [[ -n \"$header\" ]]; do\n    header=\"${header%$'\\r'}\"\n    [[ \"$(lc \"${header%%:*}\")\" == \"www-authenticate\" ]] || continue\n    header_value=\"${header#*:}\"\n    [[ \"$(lc \"${header_value%%=*}\")\" =~ ^[[:space:]]*basic[[:space:]]+realm$ ]] || continue\n    realm=\"${header_value#*=}\"\n    if [[ \"$realm\" =~ $quoted_realm || \"$realm\" =~ $plain_realm ]]; then\n        challenge_file=\"${BASH_REMATCH[1]}\"\n        break\n    fi\ndone < \"$HIMDS_HEADERS\"\n[[ -n \"$challenge_file\" ]] || die \"Arc HIMDS challenge response was missing the challenge-file path.\"\nunset header header_value realm quoted_realm plain_realm\n[[ \"$challenge_file\" == /* && -f \"$challenge_file\" && ! -L \"$challenge_file\" ]] \\\n    || die \"Arc HIMDS returned an invalid challenge-file path.\"\nchallenge_owner=$(stat -c '%U' \"$challenge_file\" 2>/dev/null) || die \"Could not inspect Arc HIMDS challenge owner.\"\nchallenge_group=$(stat -c '%G' \"$challenge_file\" 2>/dev/null) || die \"Could not inspect Arc HIMDS challenge group.\"\nchallenge_mode=$(stat -c '%a' \"$challenge_file\" 2>/dev/null) || die \"Could not inspect Arc HIMDS challenge permissions.\"\n[[ \"$challenge_mode\" =~ ^[0-7]{3,4}$ ]] || die \"Arc HIMDS challenge permissions are unsafe.\"\nchallenge_mode_value=$((8#$challenge_mode))\ncase \"${challenge_owner}:${challenge_group}\" in\n    root:root|root:himds|himds:himds) ;;\n    *) die \"Arc HIMDS challenge ownership is unsafe.\" ;;\nesac\n[[ -r \"$challenge_file\" ]] || die \"Arc HIMDS challenge file is not readable.\"\n(( (challenge_mode_value & 0007) == 0 && (challenge_mode_value & 0030) == 0 )) \\\n    || die \"Arc HIMDS challenge permissions are unsafe.\"\nHIMDS_CHALLENGE=$(<\"$challenge_file\") || die \"Could not read the Arc HIMDS challenge file.\"\n[[ -n \"$HIMDS_CHALLENGE\" && \"$HIMDS_CHALLENGE\" =~ ^[A-Za-z0-9+/=_-]+$ ]] \\\n    || die \"Arc HIMDS challenge file was empty or invalid.\"\n\nhimds_status=$(printf 'header = \"Authorization: Basic %s\"\\n' \"$HIMDS_CHALLENGE\" |\n    curl -sS -o \"$TOKEN_OUT\" -w '%{http_code}' --connect-timeout 5 --max-time 30 \\\n        -H 'Metadata: true' -K - --get --data-urlencode \"api-version=${HIMDS_API_VERSION}\" \\\n        --data-urlencode \"resource=${KEYVAULT_RESOURCE}\" \"$HIMDS_ENDPOINT\" 2>/dev/null || echo 000)\nhimds_status=\"${himds_status: -3}\"\nunset HIMDS_CHALLENGE challenge_file challenge_owner challenge_group challenge_mode challenge_mode_value\n[[ \"$himds_status\" == \"200\" ]] || die \"Arc HIMDS token request failed (HTTP ${himds_status}).\"\nACCESS_TOKEN=$(get_json_string \"$TOKEN_OUT\" access_token) || die \"Arc HIMDS token response was invalid.\"\nrm -f \"$TOKEN_OUT\" || die \"Could not remove the Arc HIMDS token response.\"\n\nfetch_keyvault_secret() {\n    local secret_name=\"$1\" status attempt delay=5 max_attempts=6\n    [[ \"$secret_name\" =~ ^[A-Za-z0-9-]+$ ]] || die \"Invalid Key Vault secret name.\"\n    for ((attempt = 1; attempt <= max_attempts; attempt++)); do\n        : >\"$SECRET_OUT\" || die \"Could not clear the Key Vault response file.\"\n        status=$(printf 'header = \"Authorization: Bearer %s\"\\n' \"$ACCESS_TOKEN\" |\n            curl -sS -o \"$SECRET_OUT\" -w '%{http_code}' --connect-timeout 10 --max-time 60 \\\n                -K - --get --data-urlencode \"api-version=${KEYVAULT_API_VERSION}\" \\\n                \"${GHES_KEYVAULT_URI%/}/secrets/${secret_name}\" 2>/dev/null || echo 000)\n        status=\"${status: -3}\"\n        [[ \"$status\" == \"200\" ]] && return 0\n        if [[ \"$status\" =~ ^(401|403)$ && \"$attempt\" -lt \"$max_attempts\" ]]; then\n            log \"Key Vault authorization is not ready (HTTP ${status}); retrying in ${delay}s (${attempt}/${max_attempts}).\"\n            sleep \"$delay\"\n            delay=$((delay < 40 ? delay * 2 : 60))\n            continue\n        fi\n        die \"Key Vault secret retrieval failed (HTTP ${status}, attempt ${attempt}/${max_attempts}); response body suppressed.\"\n    done\n}\n\nfetch_keyvault_secret \"$GHES_LICENSE_PART1_SECRET_NAME\"\nLICENSE_PART1=$(get_json_string \"$SECRET_OUT\" value) || die \"First license secret response invalid.\"\nfetch_keyvault_secret \"$GHES_LICENSE_PART2_SECRET_NAME\"\nLICENSE_PART2=$(get_json_string \"$SECRET_OUT\" value) || die \"Second license secret response invalid.\"\nGHES_LICENSE_B64=\"${LICENSE_PART1}${LICENSE_PART2}\"\nunset LICENSE_PART1 LICENSE_PART2\nfetch_keyvault_secret \"$GHES_MGMT_PASSWORD_SECRET_NAME\"\nGHES_MGMT_PASSWORD=$(get_json_string \"$SECRET_OUT\" value) || die \"Management password secret response invalid.\"\nif [[ \"$GHES_CONFIGURE_LDAP\" == \"true\" ]]; then\n    fetch_keyvault_secret \"$GHES_LDAP_BIND_PASSWORD_SECRET_NAME\"\n    jq -es 'select(length == 1) | .[0].value |\n        select(type == \"string\" and length > 0) | test(\"[\\r\\n]\") | not' \\\n        \"$SECRET_OUT\" >/dev/null 2>&1 \\\n        || die \"LDAP bind password secret must be a single nonempty string without CR/LF characters.\"\n    GHES_LDAP_BIND_PASSWORD=$(get_json_string \"$SECRET_OUT\" value) || die \"LDAP password secret response invalid.\"\nfi\nif [[ \"$GHES_CONFIGURE_TLS\" == \"true\" ]]; then\n    fetch_keyvault_secret \"$GHES_TLS_CERT_SECRET_NAME\"\n    GHES_TLS_CERT_B64=$(get_json_string \"$SECRET_OUT\" value) || die \"TLS certificate secret response invalid.\"\n    fetch_keyvault_secret \"$GHES_TLS_KEY_SECRET_NAME\"\n    GHES_TLS_KEY_B64=$(get_json_string \"$SECRET_OUT\" value) || die \"TLS key secret response invalid.\"\n    if [[ \"$GHES_INSTALL_TLS_CA\" == \"true\" ]]; then\n        fetch_keyvault_secret \"$GHES_TLS_CA_SECRET_NAME\"\n        GHES_TLS_CA_B64=$(get_json_string \"$SECRET_OUT\" value) || die \"TLS CA secret response invalid.\"\n    fi\nfi\nrm -f \"$SECRET_OUT\" \"$HIMDS_HEADERS\" || die \"Could not remove Key Vault authentication/secret response files.\"\nunset ACCESS_TOKEN\n# ---- End Key Vault input adapter --------------------------------------------\n\n[[ -n \"$GHES_MGMT_PASSWORD\" ]] || die \"GHES_MGMT_PASSWORD is required (Key Vault secret).\"\n[[ -n \"$GHES_LICENSE_B64\" ]]   || die \"GHES_LICENSE_B64 is required (Key Vault secrets).\"\n\nSUBDOM=\"$(lc \"$GHES_SUBDOMAIN_ISOLATION\")\"; [[ \"$SUBDOM\" == \"true\"   || \"$SUBDOM\" == \"false\" ]]   || SUBDOM=\"false\"\nSIGNUP=\"$(lc \"$GHES_SIGNUP_ENABLED\")\";      [[ \"$SIGNUP\" == \"true\"   || \"$SIGNUP\" == \"false\" ]]   || SIGNUP=\"false\"\nPUBPAGES=\"$(lc \"$GHES_PUBLIC_PAGES\")\";      [[ \"$PUBPAGES\" == \"true\" || \"$PUBPAGES\" == \"false\" ]] || PUBPAGES=\"false\"\nPORT=\"$GHES_MANAGE_PORT\"\nBASE=\"https://127.0.0.1:${PORT}\"\n\n# LDAP is enabled when the host/base/bind are supplied. Validate the full set together so a partial\n# configuration fails fast instead of half-applying auth settings.\nLDAP_ENABLED=false\nLMETHOD=\"SSL\"\nif [[ -n \"$GHES_LDAP_HOST\" || -n \"$GHES_LDAP_BASE\" || -n \"$GHES_LDAP_BIND_DN\" || -n \"$GHES_LDAP_USER_GROUPS\" ]]; then\n    [[ -n \"$GHES_LDAP_HOST\" ]]          || die \"GHES_LDAP_HOST is required to configure LDAP.\"\n    [[ -n \"$GHES_LDAP_BASE\" ]]          || die \"GHES_LDAP_BASE (base DN) is required to configure LDAP.\"\n    [[ -n \"$GHES_LDAP_BIND_DN\" ]]       || die \"GHES_LDAP_BIND_DN is required to configure LDAP.\"\n    [[ -n \"$GHES_LDAP_BIND_PASSWORD\" ]] || die \"GHES_LDAP_BIND_PASSWORD is required to configure LDAP (Key Vault secret).\"\n    [[ -n \"$GHES_LDAP_USER_GROUPS\" ]]   || die \"GHES_LDAP_USER_GROUPS is required to configure LDAP.\"\n    LMETHOD=\"$GHES_LDAP_METHOD\"; [[ \"$LMETHOD\" == \"Plain\" || \"$LMETHOD\" == \"SSL\" ]] || LMETHOD=\"SSL\"\n    if [[ \"$GHES_LDAP_PORT\" =~ ^[0-9]+$ ]]; then\n        GHES_LDAP_PORT=\"$GHES_LDAP_PORT\"\n    elif [[ \"$LMETHOD\" == \"SSL\" ]]; then\n        GHES_LDAP_PORT=636\n    else\n        GHES_LDAP_PORT=389\n    fi\n    LDAP_ENABLED=true\nfi\n\n# TLS is enabled when both the cert and key are supplied. Validate together so a partial config fails\n# fast instead of installing half a cert. The CA is independently optional.\nTLS_ENABLED=false\nif [[ -n \"$GHES_TLS_CERT_B64\" || -n \"$GHES_TLS_KEY_B64\" ]]; then\n    [[ -n \"$GHES_TLS_CERT_B64\" ]] || die \"GHES_TLS_KEY_B64 was supplied without GHES_TLS_CERT_B64 (both are required to install a TLS cert).\"\n    [[ -n \"$GHES_TLS_KEY_B64\" ]]  || die \"GHES_TLS_CERT_B64 was supplied without GHES_TLS_KEY_B64 (both are required; the key is a Key Vault secret).\"\n    TLS_ENABLED=true\nfi\n\nif [[ -n \"$GHES_SSH_PUBLIC_KEY\" && -n \"$GHES_SSH_PUBLIC_KEY_B64\" ]]; then\n    die \"Specify only one of GHES_SSH_PUBLIC_KEY or GHES_SSH_PUBLIC_KEY_B64.\"\nfi\n\nif [[ -n \"$GHES_SSH_PUBLIC_KEY_B64\" ]]; then\n    GHES_SSH_PUBLIC_KEY=\"$(printf '%s' \"$GHES_SSH_PUBLIC_KEY_B64\" | tr -d '[:space:]' | base64 -d 2>/dev/null)\" \\\n        || die \"failed to base64-decode GHES_SSH_PUBLIC_KEY_B64.\"\nfi\n\nGHES_SSH_PUBLIC_KEY=\"${GHES_SSH_PUBLIC_KEY//$'\\r'/}\"\nGHES_SSH_PUBLIC_KEY=\"${GHES_SSH_PUBLIC_KEY//$'\\n'/}\"\n\nlog \"hostname=${GHES_HOSTNAME} port=${PORT} subdomain_isolation=${SUBDOM} signup_enabled=${SIGNUP} public_pages=${PUBPAGES} ldap=${LDAP_ENABLED} tls=${TLS_ENABLED}\"\n\n# Decode the license (strip any whitespace/newlines first), lock it down.\nprintf '%s' \"$GHES_LICENSE_B64\" | tr -d '[:space:]' | base64 -d > \"$LIC_FILE\" 2>/dev/null \\\n    || die \"failed to base64-decode GHES_LICENSE_B64.\"\n[[ -s \"$LIC_FILE\" ]] || die \"decoded license file is empty.\"\nchmod 600 \"$LIC_FILE\" || die \"could not protect license file.\"\n\n# Stage the management-console password in a 0600 temp file so it never appears on any process\n# command line (/proc/<pid>/cmdline is world-readable); curl reads it from the file / a stdin config.\nprintf '%s' \"$GHES_MGMT_PASSWORD\" > \"$PW_FILE\" || die \"could not write management-console password file.\"\nchmod 600 \"$PW_FILE\" || die \"could not protect management-console password file.\"\n\n# Emit a curl config (on stdin, via `curl -K -`) carrying the Basic-auth credential, so it stays\n# off argv. Backslash/quote are escaped for curl's quoted-value syntax.\nauth_config() {\n    local esc=${GHES_MGMT_PASSWORD//\\\\/\\\\\\\\}\n    esc=${esc//\\\"/\\\\\\\"}\n    printf 'user = \"api_key:%s\"\\n' \"$esc\"\n}\n\n# ---- Helpers ----------------------------------------------------------------\n# GET the settings endpoint; prints the HTTP code. 200 => Manage API is answering.\nmanage_api_code() {\n    auth_config | curl -K - -k -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 \\\n        \"${BASE}/manage/v1/config/settings\" 2>/dev/null || echo 000\n}\n\napply_in_progress() { pgrep -f 'ghe-config-apply' >/dev/null 2>&1; }\n\nsettings_json_compact() {\n    jq -ecs 'select(length == 1) | .[0] | select(type == \"object\")' \"$SETTINGS_OUT\" 2>/dev/null\n}\n\nwait_apply_idle() {\n    local deadline\n    deadline=$(( $(date +%s) + GHES_APPLY_IDLE_TIMEOUT_SEC ))\n    while (( $(date +%s) < deadline )); do\n        if ! apply_in_progress; then\n            return 0\n        fi\n        sleep 5\n    done\n    return 1\n}\n\n# ---- 1) First-boot init: upload license + set management-console password ----\ninit_ghes() {\n    local code\n    log \"initializing via ${BASE}/manage/v1/config/init\"\n    code=$(curl -k -sS -o \"$INIT_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 120 \\\n        -X POST -F \"license=@${LIC_FILE}\" -F \"password=<${PW_FILE}\" \\\n        \"${BASE}/manage/v1/config/init\" 2>/dev/null || echo 000)\n    case \"$code\" in\n        202) log \"init accepted (HTTP 202).\"; return 0 ;;\n        400) if grep -qiE 'password[[:space:]]+already[[:space:]]+set' \"$INIT_OUT\" 2>/dev/null; then\n                 log \"instance already initialized (password already set) - continuing.\"; return 0\n             fi ;;\n    esac\n    log \"manage init returned HTTP ${code}; trying legacy /setup/api/start.\"\n    code=$(curl -k -sS -o \"$INIT_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 120 \\\n        -X POST -F \"license=@${LIC_FILE}\" -F \"password=<${PW_FILE}\" \\\n        \"${BASE}/setup/api/start\" 2>/dev/null || echo 000)\n    case \"$code\" in\n        200|201|202) log \"legacy init accepted (HTTP ${code}).\"; return 0 ;;\n        400) if grep -qiE 'password[[:space:]]+already[[:space:]]+set' \"$INIT_OUT\" 2>/dev/null; then\n                 log \"instance already initialized - continuing.\"; return 0\n             fi ;;\n    esac\n    log \"init failed (HTTP ${code}); response body suppressed.\"\n    return 1\n}\n\n# ---- 2) Wait for the initial (init-triggered) apply to settle ---------------\nwait_ready() {\n    local deadline code\n    deadline=$(( $(date +%s) + GHES_READY_TIMEOUT_MIN * 60 ))\n    log \"waiting up to ${GHES_READY_TIMEOUT_MIN}m for Manage API + initial apply to settle.\"\n    while (( $(date +%s) < deadline )); do\n        code=$(manage_api_code)\n        if [[ \"$code\" == \"200\" ]] && ! apply_in_progress; then\n            log \"Manage API ready (HTTP 200) and no apply in progress.\"\n            return 0\n        fi\n        log \"not ready yet (manage_api=${code}, apply_running=$(apply_in_progress && echo yes || echo no)); retrying in 30s.\"\n        sleep 30\n    done\n    return 1\n}\n\n# ---- 3) Stage core settings via the Manage API ------------------------------\nstage_settings() {\n    local body code ldap_json\n    if [[ \"$LDAP_ENABLED\" == \"true\" ]]; then\n        ldap_json=$(build_ldap_json) || die \"could not serialize LDAP settings.\"\n        body=$(printf '{\"github_hostname\":\"%s\",\"subdomain_isolation\":%s,\"signup_enabled\":%s,\"public_pages\":%s,\"auth_mode\":\"ldap\",\"ldap\":%s}' \\\n            \"$GHES_HOSTNAME\" \"$SUBDOM\" \"$SIGNUP\" \"$PUBPAGES\" \"$ldap_json\") \\\n            || die \"could not build settings request.\"\n    else\n        body=$(printf '{\"github_hostname\":\"%s\",\"subdomain_isolation\":%s,\"signup_enabled\":%s,\"public_pages\":%s}' \\\n            \"$GHES_HOSTNAME\" \"$SUBDOM\" \"$SIGNUP\" \"$PUBPAGES\") \\\n            || die \"could not build settings request.\"\n    fi\n    log \"staging settings via PUT ${BASE}/manage/v1/config/settings$([[ \"$LDAP_ENABLED\" == \"true\" ]] && printf ' (auth_mode=ldap, host=%s:%s)' \"$GHES_LDAP_HOST\" \"$GHES_LDAP_PORT\")\"\n    if ! code=$(auth_config | curl -K - -k -sS -o \"$SETTINGS_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 120 \\\n        -H 'Content-Type: application/json' \\\n        -X PUT --data-binary @<(printf '%s' \"$body\") \"${BASE}/manage/v1/config/settings\" 2>/dev/null); then\n        die \"settings PUT failed: transport or local I/O error.\"\n    fi\n    if [[ \"$code\" =~ ^2[0-9]{2}$ ]]; then\n        log \"settings staged (HTTP ${code}).\"\n        return 0\n    fi\n    log \"settings response body suppressed.\"\n    die \"settings PUT failed (HTTP ${code}).\"\n}\n\n# ---- 4) Apply configuration on-box (canonical, runs as root) ----------------\napply_config() {\n    local phase logf rc pid last_line total_lines\n    phase=\"${1:-apply}\"\n    logf=\"/data/user/common/ghe-config-apply.$(date -u +%Y%m%d%H%M%S).log\"\n    last_line=0\n    log \"running ghe-config-apply for '${phase}' (timeout ${GHES_APPLY_TIMEOUT_MIN}m); log: ${logf}\"\n    timeout \"${GHES_APPLY_TIMEOUT_MIN}m\" ghe-config-apply >\"$logf\" 2>&1 &\n    pid=$!\n\n    while kill -0 \"$pid\" 2>/dev/null; do\n        if [[ -f \"$logf\" ]]; then\n            total_lines=$(wc -l < \"$logf\" 2>/dev/null || echo 0)\n            if (( total_lines > last_line )); then\n                log \"${phase}: apply progress available in protected on-box log.\"\n                last_line=$total_lines\n            fi\n        fi\n        sleep \"$GHES_APPLY_POLL_SEC\"\n    done\n\n    wait \"$pid\"; rc=$?\n\n    if [[ -f \"$logf\" ]]; then\n        total_lines=$(wc -l < \"$logf\" 2>/dev/null || echo 0)\n        if (( total_lines > last_line )); then\n            log \"${phase}: apply progress available in protected on-box log.\"\n        fi\n    fi\n\n    if ! wait_apply_idle; then\n        die \"ghe-config-apply for '${phase}' exited, but appliance still reports a running apply process after ${GHES_APPLY_IDLE_TIMEOUT_SEC}s.\"\n    fi\n\n    log \"ghe-config-apply exit code: ${rc}\"\n    log \"Apply log retained on-box (${phase}): ${logf}; contents suppressed.\"\n    if [[ \"$rc\" == \"124\" ]]; then\n        die \"ghe-config-apply for '${phase}' timed out after ${GHES_APPLY_TIMEOUT_MIN} minutes.\"\n    fi\n    return \"$rc\"\n}\n\nconfirm_settings() {\n    local context code compact\n    context=\"${1:-current state}\"\n\n    if ! code=$(auth_config | curl -K - -k -sS -o \"$SETTINGS_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 60 \\\n        \"${BASE}/manage/v1/config/settings\" 2>/dev/null); then\n        die \"failed to fetch settings during '${context}': transport or local I/O error.\"\n    fi\n    [[ \"$code\" =~ ^2[0-9]{2}$ ]] || die \"failed to fetch settings during '${context}' (HTTP ${code}).\"\n\n    compact=\"$(settings_json_compact)\" \\\n        || die \"settings verification failed (${context}): expected one valid JSON object.\"\n\n    printf '%s' \"$compact\" | jq -e --arg expected \"$GHES_HOSTNAME\" \\\n        '.github_hostname == $expected' >/dev/null 2>&1 \\\n        || die \"settings verification failed (${context}): github_hostname is not '${GHES_HOSTNAME}'.\"\n    printf '%s' \"$compact\" | jq -e --argjson expected \"$SUBDOM\" \\\n        '.subdomain_isolation == $expected' >/dev/null 2>&1 \\\n        || die \"settings verification failed (${context}): subdomain_isolation is not '${SUBDOM}'.\"\n    printf '%s' \"$compact\" | jq -e --argjson expected \"$SIGNUP\" \\\n        '.signup_enabled == $expected' >/dev/null 2>&1 \\\n        || die \"settings verification failed (${context}): signup_enabled is not '${SIGNUP}'.\"\n    printf '%s' \"$compact\" | jq -e --argjson expected \"$PUBPAGES\" \\\n        '.public_pages == $expected' >/dev/null 2>&1 \\\n        || die \"settings verification failed (${context}): public_pages is not '${PUBPAGES}'.\"\n\n    if [[ \"$LDAP_ENABLED\" == \"true\" ]]; then\n        printf '%s' \"$compact\" | jq -e '.auth_mode == \"ldap\"' >/dev/null 2>&1 \\\n            || die \"settings verification failed (${context}): auth_mode is not ldap.\"\n        printf '%s' \"$compact\" | jq -e --arg expected \"$GHES_LDAP_HOST\" \\\n            '.ldap.host == $expected' >/dev/null 2>&1 \\\n            || die \"settings verification failed (${context}): LDAP host not persisted.\"\n        printf '%s' \"$compact\" | jq -e --argjson expected \"$GHES_LDAP_PORT\" \\\n            '.ldap.port == $expected' >/dev/null 2>&1 \\\n            || die \"settings verification failed (${context}): LDAP port not persisted.\"\n        printf '%s' \"$compact\" | jq -e --arg expected \"$LMETHOD\" \\\n            '.ldap.method == $expected' >/dev/null 2>&1 \\\n            || die \"settings verification failed (${context}): LDAP method not persisted.\"\n    fi\n\n    log \"settings verification passed (${context}).\"\n}\n\nconfigure_ssh() {\n    local body code key_core escaped_key\n    [[ -n \"$GHES_SSH_PUBLIC_KEY\" ]] || { log \"SSH: GHES_SSH_PUBLIC_KEY[_B64] not supplied - skipping SSH key upload.\"; return 0; }\n\n    key_core=\"$(printf '%s' \"$GHES_SSH_PUBLIC_KEY\" | awk '{print $1\" \"$2}')\"\n    [[ \"$key_core\" =~ ^[^[:space:]]+[[:space:]][A-Za-z0-9+/=]+$ ]] || die \"SSH: GHES_SSH_PUBLIC_KEY must be OpenSSH format '<type> <base64> [comment]'.\"\n\n    escaped_key=$(json_escape \"$GHES_SSH_PUBLIC_KEY\") || die \"SSH: could not serialize public key.\"\n    body=$(printf '{\"key\":\"%s\"}' \"$escaped_key\") || die \"SSH: could not build key-upload request.\"\n    log \"SSH: uploading supplied public key via POST ${BASE}/manage/v1/access/ssh.\"\n    if ! code=$(auth_config | curl -K - -k -sS -o \"$SSH_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 120 \\\n        -H 'Content-Type: application/json' \\\n        -X POST --data \"$body\" \"${BASE}/manage/v1/access/ssh\" 2>/dev/null); then\n        die \"SSH key upload failed: transport or local I/O error.\"\n    fi\n    [[ \"$code\" =~ ^2[0-9]{2}$ ]] || die \"SSH key upload failed (HTTP ${code}).\"\n\n    if ! code=$(auth_config | curl -K - -k -sS -o \"$SSH_OUT\" -w '%{http_code}' --connect-timeout 15 --max-time 60 \\\n        \"${BASE}/manage/v1/access/ssh\" 2>/dev/null); then\n        die \"SSH key verification GET failed: transport or local I/O error.\"\n    fi\n    [[ \"$code\" =~ ^2[0-9]{2}$ ]] || die \"SSH key verification GET failed (HTTP ${code}).\"\n    grep -Fq \"$key_core\" \"$SSH_OUT\" || die \"SSH key upload verification failed: key not present in GHES authorized key list.\"\n    log \"SSH: public key is present in GHES authorized SSH keys.\"\n}\n\ndisable_cloud_init() {\n    log \"cloud-init: creating /etc/cloud/cloud-init.disabled.\"\n    touch /etc/cloud/cloud-init.disabled || die \"cloud-init: failed to create /etc/cloud/cloud-init.disabled.\"\n    [[ -f /etc/cloud/cloud-init.disabled ]] || die \"cloud-init: disable marker file was not created.\"\n    log \"cloud-init: disable marker file present.\"\n}\n\nverify_tls_certificate() {\n    [[ \"$TLS_ENABLED\" == \"true\" ]] || return 0\n    local expected served deadline remaining attempt_timeout delay last_error\n    expected=$(openssl x509 -in \"$CERT_FILE\" -noout -fingerprint -sha256 2>/dev/null) \\\n        || die \"TLS verification failed: could not read or parse the supplied leaf certificate.\"\n    [[ -n \"$expected\" ]] || die \"TLS verification failed: supplied leaf fingerprint is empty.\"\n    log \"TLS: verifying supplied leaf certificate against local HTTPS (up to 300s).\"\n    deadline=$((SECONDS + 300))\n    last_error=\"HTTPS was not available.\"\n    while (( SECONDS < deadline )); do\n        remaining=$((deadline - SECONDS))\n        (( remaining > 0 )) || break\n        attempt_timeout=$((remaining < 10 ? remaining : 10))\n        # Reuse the protected response file; do not expose handshake/certificate output.\n        if timeout --signal=KILL \"${attempt_timeout}s\" openssl s_client \\\n            -connect 127.0.0.1:443 -servername \"$GHES_HOSTNAME\" -showcerts \\\n            </dev/null >\"$SETTINGS_OUT\" 2>/dev/null \\\n            && served=$(openssl x509 -in \"$SETTINGS_OUT\" -noout -fingerprint -sha256 2>/dev/null); then\n            if [[ \"$served\" == \"$expected\" ]] && (( SECONDS <= deadline )); then\n                log \"TLS: HTTPS serves the supplied leaf certificate.\"\n                return 0\n            fi\n            last_error=\"HTTPS served a different leaf certificate.\"\n        else\n            last_error=\"HTTPS connection, handshake, or served-certificate read failed.\"\n        fi\n        remaining=$((deadline - SECONDS))\n        if (( remaining > 0 )); then\n            delay=$((remaining < 5 ? remaining : 5))\n            sleep \"$delay\"\n        fi\n    done\n    die \"TLS verification failed after 300s: ${last_error}\"\n}\n\nrun_config_checks() {\n    if command -v ghe-config-check >/dev/null 2>&1; then\n        log \"running ghe-config-check --error-checks-only.\"\n        ghe-config-check --error-checks-only || die \"ghe-config-check reported blocking errors.\"\n    else\n        log \"ghe-config-check not found; skipping config-check validation.\"\n    fi\n}\n\n# ---- 5) On-box endpoint self-verify (post-apply health) ---------------------\n# Confirms the appliance is serving, from the box itself, using curl against localhost with the\n# real vhost Host header. Non-fatal by default (apply already succeeded); set GHES_VERIFY_STRICT\n# to fail the Run Command on a bad result.\nverify_endpoints() {\n    [[ \"$(lc \"$GHES_VERIFY\")\" == \"true\" ]] || { log \"endpoint self-verify skipped (GHES_VERIFY=false).\"; return 0; }\n\n    local failures=0\n    check_code() {  # $1=desc  $2=url  $3=expected-regex  [extra curl args...]\n        local desc=\"$1\" url=\"$2\" expected=\"$3\"; shift 3\n        local code\n        code=$(curl -k -sS -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 \"$@\" \"$url\" 2>/dev/null || echo 000)\n        if [[ \"$code\" =~ ^($expected)$ ]]; then\n            log \"verify PASS: ${desc} (HTTP ${code})\"\n        else\n            log \"verify FAIL: ${desc} (expected ${expected}, got ${code})\"\n            failures=$((failures + 1))\n        fi\n    }\n\n    log \"verifying appliance endpoints (Host: ${GHES_HOSTNAME}).\"\n    check_code \"web root serves a redirect\"     \"https://127.0.0.1/\"             '301|302' -H \"Host: ${GHES_HOSTNAME}\"\n    # /login is 200 (sign-in form) on a configured instance, or 302 when a fresh instance redirects\n    # to /join (first-admin) or an SSO instance redirects to its IdP - all healthy/serving.\n    check_code \"login page reachable\"           \"https://127.0.0.1/login\"        '200|301|302' -H \"Host: ${GHES_HOSTNAME}\"\n    check_code \"manage API requires auth\"       \"${BASE}/manage/v1/config/apply\" '401'\n\n    if (( failures > 0 )); then\n        if [[ \"$(lc \"$GHES_VERIFY_STRICT\")\" == \"true\" ]]; then\n            die \"endpoint self-verify failed (${failures} check(s)) and GHES_VERIFY_STRICT=true.\"\n        fi\n        log \"WARNING: endpoint self-verify reported ${failures} failure(s) (non-fatal; set GHES_VERIFY_STRICT=true to fail).\"\n    else\n        log \"endpoint self-verify: all checks passed.\"\n    fi\n    return 0\n}\n\n# ---- 3b) Optional: install a BYO TLS certificate -----------------------------------------------\n# Decodes the supplied cert/key (and optional CA), validates PEM markers, and stages them with the\n# appliance's native ghe-ssl-certificate-setup (falls back to writing the configured cert/key paths\n# directly). The orchestrator runs this before the final apply so those changes are activated there.\nconfigure_tls() {\n    [[ \"$TLS_ENABLED\" == \"true\" ]] || { log \"TLS: no cert supplied (GHES_TLS_CERT_B64 empty) - keeping the appliance self-signed cert.\"; return 0; }\n\n    printf '%s' \"$GHES_TLS_CERT_B64\" | tr -d '[:space:]' | base64 -d > \"$CERT_FILE\" 2>/dev/null \\\n        || die \"failed to base64-decode GHES_TLS_CERT_B64.\"\n    printf '%s' \"$GHES_TLS_KEY_B64\"  | tr -d '[:space:]' | base64 -d > \"$KEY_FILE\"  2>/dev/null \\\n        || die \"failed to base64-decode GHES_TLS_KEY_B64.\"\n    chmod 600 \"$CERT_FILE\" \"$KEY_FILE\" || die \"TLS: failed to protect decoded certificate/key files.\"\n    [[ -s \"$CERT_FILE\" ]] || die \"decoded TLS cert is empty.\"\n    [[ -s \"$KEY_FILE\" ]]  || die \"decoded TLS key is empty.\"\n    grep -q 'BEGIN CERTIFICATE' \"$CERT_FILE\"      || die \"GHES_TLS_CERT_B64 is not a PEM certificate (no 'BEGIN CERTIFICATE').\"\n    grep -qE 'BEGIN (RSA |EC )?PRIVATE KEY' \"$KEY_FILE\" || die \"GHES_TLS_KEY_B64 is not a PEM private key.\"\n\n    # ghe-ssl-certificate-setup reads a combined cert+key on stdin.\n    cat \"$CERT_FILE\" \"$KEY_FILE\" > \"$COMBINED_FILE\" || die \"TLS: failed to create combined certificate/key PEM.\"\n    chmod 600 \"$COMBINED_FILE\" || die \"TLS: failed to protect combined certificate/key PEM.\"\n\n    log \"TLS: installing supplied certificate (subdomain isolation needs a *.<host> wildcard SAN).\"\n    if command -v ghe-ssl-certificate-setup >/dev/null 2>&1; then\n        ghe-ssl-certificate-setup -v < \"$COMBINED_FILE\" >\"$SETTINGS_OUT\" 2>&1 || die \"ghe-ssl-certificate-setup failed; output suppressed.\"\n    elif [[ -x /usr/local/share/enterprise/ghe-ssl-certificate-setup ]]; then\n        /usr/local/share/enterprise/ghe-ssl-certificate-setup -v < \"$COMBINED_FILE\" >\"$SETTINGS_OUT\" 2>&1 || die \"ghe-ssl-certificate-setup failed; output suppressed.\"\n    else\n        log \"TLS: ghe-ssl-certificate-setup not found; writing ${GHES_TLS_CERT_PATH} + ${GHES_TLS_KEY_PATH} directly.\"\n        mkdir -p \"$(dirname \"$GHES_TLS_CERT_PATH\")\" \"$(dirname \"$GHES_TLS_KEY_PATH\")\" \\\n            || die \"TLS: failed to create certificate/key directories.\"\n        if [[ -f \"$GHES_TLS_CERT_PATH\" ]]; then\n            cp -f \"$GHES_TLS_CERT_PATH\" \"${GHES_TLS_CERT_PATH}.$(date -u +%Y%m%d%H%M%S).bak\" \\\n                || die \"TLS: failed to back up existing certificate.\"\n        fi\n        if [[ -f \"$GHES_TLS_KEY_PATH\" ]]; then\n            cp -f \"$GHES_TLS_KEY_PATH\" \"${GHES_TLS_KEY_PATH}.$(date -u +%Y%m%d%H%M%S).bak\" \\\n                || die \"TLS: failed to back up existing private key.\"\n        fi\n        cp -f \"$CERT_FILE\" \"$GHES_TLS_CERT_PATH\" || die \"TLS: failed to copy certificate.\"\n        chown root:root \"$GHES_TLS_CERT_PATH\" || die \"TLS: failed to set certificate ownership.\"\n        chmod 0644 \"$GHES_TLS_CERT_PATH\" || die \"TLS: failed to set certificate permissions.\"\n        cp -f \"$KEY_FILE\" \"$GHES_TLS_KEY_PATH\" || die \"TLS: failed to copy private key.\"\n        chown root:root \"$GHES_TLS_KEY_PATH\" || die \"TLS: failed to set private-key ownership.\"\n        chmod 0600 \"$GHES_TLS_KEY_PATH\" || die \"TLS: failed to set private-key permissions.\"\n    fi\n\n    if [[ -n \"$GHES_TLS_CA_B64\" ]]; then\n        printf '%s' \"$GHES_TLS_CA_B64\" | tr -d '[:space:]' | base64 -d > \"$CA_FILE\" 2>/dev/null || die \"failed to base64-decode GHES_TLS_CA_B64.\"\n        if [[ -s \"$CA_FILE\" ]] && grep -q 'BEGIN CERTIFICATE' \"$CA_FILE\"; then\n            if command -v ghe-ssl-ca-certificate-install >/dev/null 2>&1; then\n                log \"TLS: installing supplied CA/chain via ghe-ssl-ca-certificate-install.\"\n                ghe-ssl-ca-certificate-install -c \"$CA_FILE\" >\"$SETTINGS_OUT\" 2>&1 || die \"TLS: CA installation failed; output suppressed.\"\n            elif [[ -x /usr/local/share/enterprise/ghe-ssl-ca-certificate-install ]]; then\n                /usr/local/share/enterprise/ghe-ssl-ca-certificate-install -c \"$CA_FILE\" >\"$SETTINGS_OUT\" 2>&1 || die \"TLS: CA installation failed; output suppressed.\"\n            else\n                die \"TLS: CA installer unavailable for the supplied CA.\"\n            fi\n        else\n            die \"TLS: supplied CA did not decode to a nonempty PEM certificate.\"\n        fi\n    fi\n    log \"TLS: certificate staged.\"\n    return 0\n}\n\n# ---- Orchestration ----------------------------------------------------------\ninit_ghes    || die \"GHES first-boot initialization failed.\"\nwait_ready   || die \"GHES Manage API did not become ready within ${GHES_READY_TIMEOUT_MIN}m.\"\nstage_settings\nconfirm_settings \"after stage_settings\"\nconfigure_ssh\n\nif [[ \"$(lc \"$GHES_SKIP_APPLY\")\" == \"true\" ]]; then\n    log \"GHES_SKIP_APPLY=true - settings staged (and SSH key uploaded if provided) but skipping ghe-config-apply.\"\n    log \"post-config completed (staged only).\"\n    exit 0\nfi\n\nif apply_config \"first apply (settings/ldap/ssh)\"; then\n    confirm_settings \"after first apply\"\n    configure_tls\n    disable_cloud_init\n    if ! apply_config \"final apply (tls/cloud-init)\"; then\n        die \"final ghe-config-apply reported a non-zero exit; see the apply log above.\"\n    fi\n    confirm_settings \"after final apply\"\n    verify_tls_certificate\n    run_config_checks\n    verify_endpoints\n    log \"post-config completed successfully.\"\n    if [[ \"$TLS_ENABLED\" == \"true\" ]]; then\n        log \"TLS: supplied certificate installed and activated by config-apply.\"\n    else\n        log \"TLS: appliance self-signed certificate in use (no cert supplied). Run Enable-TLS or pass GHES_TLS_CERT_B64/KEY_B64 to replace it.\"\n    fi\n    if [[ \"$LDAP_ENABLED\" == \"true\" ]]; then\n        log \"LDAP auth-mode configured (auth_mode=ldap). REMINDER: Active Directory objects and DNS records remain MANUAL.\"\n    else\n        log \"REMINDER: Active Directory objects, DNS records, and LDAP auth-mode remain MANUAL.\"\n    fi\n    exit 0\nelse\n    die \"first ghe-config-apply reported a non-zero exit; see the apply log above.\"\nfi\n",
+        "$fxv#1": "#!/usr/bin/env bash\r\nset -euo pipefail\r\numask 077\r\nscript_file=\"$(mktemp)\"\r\ncleanup() {\r\n  if command -v shred >/dev/null 2>&1; then\r\n    shred -u \"$script_file\" 2>/dev/null || rm -f \"$script_file\"\r\n  else\r\n    rm -f \"$script_file\"\r\n  fi\r\n}\r\ntrap cleanup EXIT\r\nchmod 600 \"$script_file\"\r\nprintf '%s' \"$POST_CONFIG_SCRIPT\" >\"$script_file\"\r\naz storage blob upload \\\r\n  --account-name \"$STORAGE_ACCOUNT_NAME\" \\\r\n  --auth-mode key \\\r\n  --container-name \"$ASSET_CONTAINER_NAME\" \\\r\n  --name \"$SCRIPT_BLOB_NAME\" \\\r\n  --file \"$script_file\" \\\r\n  --overwrite true \\\r\n  --only-show-errors\r\n",
+        "scriptStorageAccountName": "[[toLower(format('ghes{0}', take(uniqueString(subscription().id, resourceGroup().id, parameters('VmName')), 20)))]",
+        "scriptContainerName": "scripts",
+        "scriptBlobName": "post-config.sh",
+        "scriptSasRequest": {
+          "canonicalizedResource": "[[format('/blob/{0}/{1}/{2}', variables('scriptStorageAccountName'), variables('scriptContainerName'), variables('scriptBlobName'))]",
+          "signedResource": "b",
+          "signedPermission": "r",
+          "signedProtocol": "https",
+          "signedStart": "[[dateTimeAdd(parameters('internalBaseTimestamp'), '-PT5M')]",
+          "signedExpiry": "[[dateTimeAdd(parameters('internalBaseTimestamp'), 'P1DT15M')]"
+        }
+      },
+      "resources": [
+        {
+          "type": "Microsoft.Storage/storageAccounts",
+          "apiVersion": "2023-05-01",
+          "name": "[[variables('scriptStorageAccountName')]",
+          "location": "[[parameters('Location')]",
+          "kind": "StorageV2",
+          "sku": {
+            "name": "Standard_LRS"
+          },
+          "properties": {
+            "allowBlobPublicAccess": false,
+            "allowSharedKeyAccess": true,
+            "minimumTlsVersion": "TLS1_2",
+            "publicNetworkAccess": "Enabled",
+            "supportsHttpsTrafficOnly": true
+          }
+        },
+        {
+          "type": "Microsoft.Storage/storageAccounts/blobServices",
+          "apiVersion": "2023-05-01",
+          "name": "[[format('{0}/{1}', variables('scriptStorageAccountName'), 'default')]",
+          "dependsOn": [
+            "[[resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName'))]"
+          ]
+        },
+        {
+          "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+          "apiVersion": "2023-05-01",
+          "name": "[[format('{0}/{1}/{2}', variables('scriptStorageAccountName'), 'default', variables('scriptContainerName'))]",
+          "properties": {
+            "publicAccess": "None"
+          },
+          "dependsOn": [
+            "[[resourceId('Microsoft.Storage/storageAccounts/blobServices', variables('scriptStorageAccountName'), 'default')]"
+          ]
+        },
+        {
+          "type": "Microsoft.Resources/deploymentScripts",
+          "apiVersion": "2023-08-01",
+          "name": "upload-ghes-post-config",
+          "location": "[[parameters('Location')]",
+          "kind": "AzureCLI",
+          "properties": {
+            "azCliVersion": "2.89.1",
+            "environmentVariables": [
+              {
+                "name": "AZURE_STORAGE_KEY",
+                "secureValue": "[[listKeys(resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName')), '2023-05-01').keys[0].value]"
+              },
+              {
+                "name": "STORAGE_ACCOUNT_NAME",
+                "value": "[[variables('scriptStorageAccountName')]"
+              },
+              {
+                "name": "ASSET_CONTAINER_NAME",
+                "value": "[[variables('scriptContainerName')]"
+              },
+              {
+                "name": "SCRIPT_BLOB_NAME",
+                "value": "[[variables('scriptBlobName')]"
+              },
+              {
+                "name": "POST_CONFIG_SCRIPT",
+                "value": "[[variables('$fxv#0')]"
+              }
+            ],
+            "scriptContent": "[[variables('$fxv#1')]",
+            "timeout": "PT15M",
+            "cleanupPreference": "Always",
+            "retentionInterval": "P1D",
+            "forceUpdateTag": "[[parameters('internalBaseTimestamp')]"
+          },
+          "dependsOn": [
+            "[[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('scriptStorageAccountName'), 'default', variables('scriptContainerName'))]",
+            "[[resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName'))]"
+          ]
+        },
+        {
+          "type": "Microsoft.HybridCompute/machines/runCommands",
+          "apiVersion": "2024-07-10",
+          "name": "[[format('{0}/{1}', parameters('VmName'), parameters('RunCommandName'))]",
+          "location": "[[parameters('Location')]",
+          "properties": {
+            "asyncExecution": "[[parameters('AsyncExecution')]",
+            "timeoutInSeconds": "[[mul(add(add(parameters('ReadyTimeoutMinutes'), mul(parameters('ApplyTimeoutMinutes'), 2)), 50), 60)]",
+            "source": {
+              "scriptUri": "[[format('{0}{1}/{2}?{3}', reference(resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName')), '2023-05-01').primaryEndpoints.blob, variables('scriptContainerName'), variables('scriptBlobName'), listServiceSas(resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName')), '2023-05-01', variables('scriptSasRequest')).serviceSasToken)]"
+            },
+            "parameters": [
+              {
+                "name": "GHES_HOSTNAME",
+                "value": "[[parameters('GithubHostName')]"
+              },
+              {
+                "name": "GHES_SUBDOMAIN_ISOLATION",
+                "value": "[[string(parameters('SubdomainIsolation'))]"
+              },
+              {
+                "name": "GHES_SIGNUP_ENABLED",
+                "value": "[[string(parameters('SignupEnabled'))]"
+              },
+              {
+                "name": "GHES_PUBLIC_PAGES",
+                "value": "[[string(parameters('PublicPages'))]"
+              },
+              {
+                "name": "GHES_MANAGE_PORT",
+                "value": "[[string(parameters('ManagePort'))]"
+              },
+              {
+                "name": "GHES_APPLY_TIMEOUT_MIN",
+                "value": "[[string(parameters('ApplyTimeoutMinutes'))]"
+              },
+              {
+                "name": "GHES_READY_TIMEOUT_MIN",
+                "value": "[[string(parameters('ReadyTimeoutMinutes'))]"
+              },
+              {
+                "name": "GHES_SKIP_APPLY",
+                "value": "[[string(parameters('SkipApply'))]"
+              },
+              {
+                "name": "GHES_VERIFY",
+                "value": "[[string(parameters('Verify'))]"
+              },
+              {
+                "name": "GHES_VERIFY_STRICT",
+                "value": "[[string(parameters('VerifyStrict'))]"
+              },
+              {
+                "name": "GHES_KEYVAULT_URI",
+                "value": "[[parameters('KeyVaultUri')]"
+              },
+              {
+                "name": "GHES_LICENSE_PART1_SECRET_NAME",
+                "value": "[[parameters('LicenseBase64Part1KeyName')]"
+              },
+              {
+                "name": "GHES_LICENSE_PART2_SECRET_NAME",
+                "value": "[[parameters('LicenseBase64Part2KeyName')]"
+              },
+              {
+                "name": "GHES_MGMT_PASSWORD_SECRET_NAME",
+                "value": "[[parameters('ManagementConsolePasswordSecretName')]"
+              },
+              {
+                "name": "GHES_LDAP_HOST",
+                "value": "[[parameters('LdapHost')]"
+              },
+              {
+                "name": "GHES_LDAP_PORT",
+                "value": "[[string(parameters('LdapPort'))]"
+              },
+              {
+                "name": "GHES_LDAP_BASE",
+                "value": "[[parameters('LdapBaseDn')]"
+              },
+              {
+                "name": "GHES_LDAP_BIND_DN",
+                "value": "[[parameters('LdapBindDn')]"
+              },
+              {
+                "name": "GHES_LDAP_BIND_PASSWORD_SECRET_NAME",
+                "value": "[[parameters('LdapBindPasswordSecretName')]"
+              },
+              {
+                "name": "GHES_LDAP_USER_GROUPS",
+                "value": "[[parameters('LdapUserGroups')]"
+              },
+              {
+                "name": "GHES_LDAP_ADMIN_GROUP",
+                "value": "[[parameters('LdapAdminGroup')]"
+              },
+              {
+                "name": "GHES_LDAP_UID",
+                "value": "[[parameters('LdapUid')]"
+              },
+              {
+                "name": "GHES_LDAP_METHOD",
+                "value": "[[parameters('LdapMethod')]"
+              },
+              {
+                "name": "GHES_TLS_CERT_SECRET_NAME",
+                "value": "[[parameters('TlsCertificateSecretName')]"
+              },
+              {
+                "name": "GHES_TLS_KEY_SECRET_NAME",
+                "value": "[[parameters('TlsPrivateKeySecretName')]"
+              },
+              {
+                "name": "GHES_TLS_CA_SECRET_NAME",
+                "value": "[[parameters('TlsCaSecretName')]"
+              },
+              {
+                "name": "GHES_INSTALL_TLS_CA",
+                "value": "[[string(parameters('InstallTlsCa'))]"
+              },
+              {
+                "name": "GHES_CONFIGURE_LDAP",
+                "value": "[[string(parameters('ConfigureLdap'))]"
+              },
+              {
+                "name": "GHES_CONFIGURE_TLS",
+                "value": "[[string(parameters('ConfigureTls'))]"
+              },
+              {
+                "name": "GHES_SSH_PUBLIC_KEY",
+                "value": "[[parameters('SshPublicKey')]"
+              },
+              {
+                "name": "GHES_APPLY_POLL_SEC",
+                "value": "15"
+              },
+              {
+                "name": "GHES_APPLY_IDLE_TIMEOUT_SEC",
+                "value": "600"
+              }
+            ]
+          },
+          "dependsOn": [
+            "[[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('scriptStorageAccountName'), 'default', variables('scriptContainerName'))]",
+            "[[resourceId('Microsoft.Storage/storageAccounts', variables('scriptStorageAccountName'))]",
+            "[[resourceId('Microsoft.Resources/deploymentScripts', 'upload-ghes-post-config')]"
+          ]
+        }
+      ]
+    },
+    "Location": "eastus",
+    "cloudTargetName": "cloud-target",
+    "contextName": "defaultContext",
+    "contextHierarchyName": "line",
+    "infraCapabilityName": "ghes-infrastructure",
+    "ghesSolutionTemplateName": "ghes-solution-template",
+    "ghesPostConfigSolutionTemplateName": "ghes-postconfig-template",
+    "ghesSolutionTemplateVersionName": "1.0.0",
+    "ghesSpecName": "ghesspec",
+    "ghesPostConfigSpecName": "ghes-postconfig-spec",
+    "ghesSpecVersion": "1.0.0",
+    "CustomLocationId": "",
+    "VmImageName": "ghes-image",
+    "CreateImage": true,
+    "ExistingImageResourceId": "",
+    "IpAllocationMethod": "Static",
+    "AddressPrefix": "",
+    "Vlan": 0,
+    "VmSwitchName": "",
+    "DnsServers": [],
+    "DefaultGateway": "",
+    "VmNamePrefix": "ghes",
+    "ManagementConsolePasswordSecretName": "ghes-mgmt-console-password",
+    "AdminPasswordSecretName": "ghes-admin-password",
+    "GithubHostName": "",
+    "GithubHostLabel": "githubenterpriselocal",
+    "LicensePart1SecretName": "ghl-license-part1",
+    "LicensePart2SecretName": "ghl-license-part2",
+    "SubdomainIsolation": false,
+    "SignupEnabled": false,
+    "PublicPages": false,
+    "ManagePort": 8443,
+    "ApplyTimeoutMinutes": 180,
+    "ReadyTimeoutMinutes": 30,
+    "SkipApply": false,
+    "LdapAdminGroup": "",
+    "Verify": true,
+    "VerifyStrict": false,
+    "AsyncExecution": false,
+    "RunCommandName": "ghes-postconfig",
+    "keyVaultSecretsUserRoleDefinitionId": "4633458b-17de-408a-b874-0445c86b69e6",
+    "keyVaultIdSegments": "[split(parameters('KeyVaultResourceId'), '/')]",
+    "keyVaultSubscriptionId": "[variables('keyVaultIdSegments')[2]]",
+    "keyVaultResourceGroupName": "[variables('keyVaultIdSegments')[4]]",
+    "keyVaultName": "[variables('keyVaultIdSegments')[8]]",
+    "canonicalKeyVaultResourceId": "[format('/subscriptions/{0}/resourceGroups/{1}/providers/Microsoft.KeyVault/vaults/{2}', variables('keyVaultSubscriptionId'), variables('keyVaultResourceGroupName'), variables('keyVaultName'))]",
+    "ghesTemplate": {
+      "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "clusterName": {
+          "type": "string",
+          "metadata": {
+            "description": "Azure Local cluster name; its deploymentSettings/default supplies domain/gateway/DNS/subnet/switch, and its custom location is derived by convention."
+          }
+        },
+        "ImageName": {
+          "type": "string",
+          "defaultValue": "ghes-image",
+          "metadata": {
+            "description": "Name for the VM image."
+          }
+        },
+        "CustomLocationId": {
+          "type": "string",
+          "defaultValue": "",
+          "metadata": {
+            "description": "OVERRIDE: Resource ID of the custom location for Azure Local. Blank => derived by convention <clusterName>-customlocation."
+          }
+        },
+        "LocalSharePath": {
+          "type": "string",
+          "defaultValue": "",
+          "metadata": {
+            "description": "Local file share path for the source image (VHDX). Required only when CreateImage=true."
+          }
+        },
+        "StoragePathId": {
+          "type": "string",
+          "metadata": {
+            "description": "Resource ID of the storage path (container) where the image is stored."
+          }
+        },
+        "CreateImage": {
+          "type": "bool",
+          "defaultValue": true,
+          "metadata": {
+            "description": "Create the gallery image (true) or reference an existing one (false). Set false on redeploys against an existing image."
+          }
+        },
+        "ExistingImageResourceId": {
+          "type": "string",
+          "defaultValue": "",
+          "metadata": {
+            "description": "When CreateImage=false: Resource ID of an existing gallery image. Blank => the image named <ImageName> in this resource group."
+          }
+        },
+        "LogicalNetworkName": {
+          "type": "string",
+          "defaultValue": "ghes-lnet",
+          "metadata": {
+            "description": "Name of the logical network resource."
+          }
+        },
+        "IpAllocationMethod": {
+          "type": "string",
+          "defaultValue": "Static",
+          "metadata": {
+            "description": "IP allocation method for the subnet (e.g. Static)."
+          }
+        },
+        "AddressPrefix": {
+          "type": "string",
+          "defaultValue": "",
+          "metadata": {
+            "description": "OVERRIDE: CIDR address prefix for the subnet (e.g. 10.0.0.0/24). Blank => derived from deploymentSettings subnetMask + gateway (octet-aligned masks /8,/16,/24). REQUIRED for non-octet-aligned masks."
+          }
+        },
+        "Vlan": {
+          "type": "int",
+          "defaultValue": 0,
+          "minValue": 0,
+          "maxValue": 4094,
+          "metadata": {
+            "description": "VLAN ID for the subnet (0-4094). Use 0 for untagged."
+          }
+        },
+        "Location": {
+          "type": "string",
+          "defaultValue": "[[resourceGroup().location]",
+          "metadata": {
+            "description": "Azure region/location for the deployment metadata."
+          }
+        },
+        "VmSwitchName": {
+          "type": "string",
+          "defaultValue": "",
+          "metadata": {
+            "description": "OVERRIDE: Name of the Hyper-V virtual switch. Blank => derived from deploymentSettings host-network intent (ConvergedSwitch(<intent>))."
+          }
+        },
+        "StartIp": {
+          "type": "string",
+          "metadata": {
+            "description": "Static IP for the GHES VM; also the start of the workload IP pool (NOT in deploymentSettings)."
+          }
+        },
+        "EndIp": {
+          "type": "string",
+          "metadata": {
+            "description": "End of the workload IP pool (NOT in deploymentSettings)."
+          }
+        },
+        "DnsServers": {
+          "type": "array",
+          "defaultValue": [],
+          "metadata": {
+            "description": "OVERRIDE: One or more DNS server IP addresses. Empty array => from deploymentSettings."
+          }
+        },
+        "DefaultGateway": {
+          "type": "string",
+          "defaultValue": "",
+          "metadata": {
+            "description": "OVERRIDE: Default gateway IP address for the subnet. Blank => from deploymentSettings."
+          }
+        },
+        "VmName": {
+          "type": "string",
+          "defaultValue": "",
+          "metadata": {
+            "description": "OVERRIDE: Name of the virtual machine / Arc machine to create. Blank => <VmNamePrefix>-1."
+          }
+        },
+        "VmNamePrefix": {
+          "type": "string",
+          "defaultValue": "ghes",
+          "metadata": {
+            "description": "Hostname prefix used when VmName is blank."
+          }
+        },
+        "KeyVaultId": {
+          "type": "string",
+          "metadata": {
+            "description": "Resource ID of the Key Vault containing the GHES secrets."
+          }
+        },
+        "AdminUsername": {
+          "type": "string",
+          "metadata": {
+            "description": "Administrator username for the VM."
+          }
+        },
+        "AdminPasswordKeyName": {
+          "type": "string",
+          "metadata": {
+            "description": "Name of the secret in the Key Vault containing the administrator password for the VM."
+          }
+        },
+        "CPU": {
+          "type": "int",
+          "defaultValue": 16,
+          "minValue": 4,
+          "maxValue": 32,
+          "metadata": {
+            "description": "Number of virtual processors to assign to the VM."
+          }
+        },
+        "Memory": {
+          "type": "int",
+          "defaultValue": 32768,
+          "minValue": 32768,
+          "maxValue": 131072,
+          "metadata": {
+            "description": "Memory to assign to the VM, in MB."
+          }
+        },
+        "DiskSizeGB": {
+          "type": "int",
+          "defaultValue": 500,
+          "metadata": {
+            "description": "Size of each data disk in GB."
+          }
+        }
+      },
+      "variables": {
+        "effectiveCustomLocationId": "[[if(empty(parameters('CustomLocationId')), resourceId('Microsoft.ExtendedLocation/customLocations', format('{0}-customlocation', parameters('clusterName'))), parameters('CustomLocationId'))]",
+        "maskToPrefix": {
+          "255.0.0.0": 8,
+          "255.255.0.0": 16,
+          "255.255.255.0": 24
+        },
+        "effectiveVmName": "[[if(empty(parameters('VmName')), format('{0}-1', parameters('VmNamePrefix')), parameters('VmName'))]",
+        "effectiveImageId": "[[if(parameters('CreateImage'), resourceId('Microsoft.AzureStackHCI/galleryImages', parameters('ImageName')), if(empty(parameters('ExistingImageResourceId')), resourceId('Microsoft.AzureStackHCI/galleryImages', parameters('ImageName')), parameters('ExistingImageResourceId')))]"
+      },
+      "resources": [
+        {
+          "condition": "[[parameters('CreateImage')]",
+          "type": "Microsoft.AzureStackHCI/galleryImages",
+          "apiVersion": "2025-04-01-preview",
+          "name": "[[parameters('ImageName')]",
+          "location": "[[parameters('Location')]",
+          "extendedLocation": {
+            "name": "[[variables('effectiveCustomLocationId')]",
+            "type": "CustomLocation"
+          },
+          "tags": {},
+          "properties": {
+            "osType": "Linux",
+            "hyperVGeneration": "V2",
+            "containerId": "[[parameters('StoragePathId')]",
+            "imagePath": "[[parameters('LocalSharePath')]"
+          }
+        },
+        {
+          "type": "Microsoft.AzureStackHCI/logicalNetworks",
+          "apiVersion": "2025-04-01-preview",
+          "name": "[[parameters('LogicalNetworkName')]",
+          "location": "[[parameters('Location')]",
+          "extendedLocation": {
+            "type": "CustomLocation",
+            "name": "[[variables('effectiveCustomLocationId')]"
+          },
+          "tags": {},
+          "properties": {
+            "subnets": [
+              {
+                "name": "[[parameters('LogicalNetworkName')]",
+                "properties": {
+                  "ipAllocationMethod": "[[parameters('IpAllocationMethod')]",
+                  "addressPrefix": "[[if(not(empty(parameters('AddressPrefix'))), parameters('AddressPrefix'), if(empty(if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 24), format('{0}.{1}.{2}.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[2]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 16), format('{0}.{1}.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 8), format('{0}.0.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0]), '')))), '', format('{0}/{1}', if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 24), format('{0}.{1}.{2}.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[2]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 16), format('{0}.{1}.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 8), format('{0}.0.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0]), ''))), int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)))))]",
+                  "vlan": "[[parameters('Vlan')]",
+                  "ipPools": [
+                    {
+                      "name": "[[format('{0}_ippool', parameters('LogicalNetworkName'))]",
+                      "start": "[[parameters('StartIp')]",
+                      "end": "[[parameters('EndIp')]"
+                    }
+                  ],
+                  "routeTable": {
+                    "properties": {
+                      "routes": [
+                        {
+                          "name": "[[parameters('LogicalNetworkName')]",
+                          "properties": {
+                            "addressPrefix": "0.0.0.0/0",
+                            "nextHopIpAddress": "[[if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway'))]"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "vmSwitchName": "[[if(not(empty(parameters('VmSwitchName'))), parameters('VmSwitchName'), format('ConvergedSwitch({0})', toLower(reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.hostNetwork.intents[0].name)))]",
+            "dhcpOptions": {
+              "dnsServers": "[[if(empty(parameters('DnsServers')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].dnsServers, parameters('DnsServers'))]"
+            }
+          }
+        },
+        {
+          "[string('copy')]": {
+            "name": "dataDisks",
+            "count": 1
+          },
+          "type": "Microsoft.AzureStackHCI/virtualHardDisks",
+          "apiVersion": "2025-04-01-preview",
+          "name": "[[format('{0}-datadisk{1}', variables('effectiveVmName'), copyIndex())]",
+          "location": "[[parameters('Location')]",
+          "extendedLocation": {
+            "type": "CustomLocation",
+            "name": "[[variables('effectiveCustomLocationId')]"
+          },
+          "properties": {
+            "diskSizeGB": "[[parameters('DiskSizeGB')]",
+            "dynamic": true
+          }
+        },
+        {
+          "type": "Microsoft.HybridCompute/machines",
+          "apiVersion": "2023-06-20-preview",
+          "name": "[[variables('effectiveVmName')]",
+          "location": "[[parameters('Location')]",
+          "kind": "HCI",
+          "identity": {
+            "type": "SystemAssigned"
+          }
+        },
+        {
+          "type": "Microsoft.AzureStackHCI/networkInterfaces",
+          "apiVersion": "2025-04-01-preview",
+          "name": "[[variables('effectiveVmName')]",
+          "location": "[[parameters('Location')]",
+          "extendedLocation": {
+            "type": "CustomLocation",
+            "name": "[[variables('effectiveCustomLocationId')]"
+          },
+          "properties": {
+            "ipConfigurations": [
+              {
+                "name": "[[variables('effectiveVmName')]",
+                "properties": {
+                  "gateway": "[[if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway'))]",
+                  "privateIPAddress": "[[parameters('StartIp')]",
+                  "subnet": {
+                    "id": "[[resourceId('Microsoft.AzureStackHCI/logicalNetworks', parameters('LogicalNetworkName'))]"
+                  }
+                }
+              }
+            ]
+          },
+          "dependsOn": [
+            "[[resourceId('Microsoft.AzureStackHCI/logicalNetworks', parameters('LogicalNetworkName'))]"
+          ]
+        },
+        {
+          "type": "Microsoft.Resources/deployments",
+          "apiVersion": "2022-09-01",
+          "name": "ghes-secrets",
+          "properties": {
+            "mode": "Incremental",
+            "expressionEvaluationOptions": {
+              "scope": "inner"
+            },
+            "parameters": {
+              "Location": {
+                "value": "[[parameters('Location')]"
+              },
+              "VmName": {
+                "value": "[[variables('effectiveVmName')]"
+              },
+              "CustomLocationId": {
+                "value": "[[variables('effectiveCustomLocationId')]"
+              },
+              "ImageId": {
+                "value": "[[variables('effectiveImageId')]"
+              },
+              "StoragePathId": {
+                "value": "[[parameters('StoragePathId')]"
+              },
+              "AdminUsername": {
+                "value": "[[parameters('AdminUsername')]"
+              },
+              "CPU": {
+                "value": "[[parameters('CPU')]"
+              },
+              "Memory": {
+                "value": "[[parameters('Memory')]"
+              },
+              "DiskSizeGB": {
+                "value": "[[parameters('DiskSizeGB')]"
+              },
+              "AdminPassword": {
+                "reference": {
+                  "keyVault": {
+                    "id": "[[parameters('KeyVaultId')]"
+                  },
+                  "secretName": "[[parameters('AdminPasswordKeyName')]"
+                }
+              }
+            },
+            "template": {
+              "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+              "contentVersion": "1.0.0.0",
+              "parameters": {
+                "Location": {
+                  "type": "string"
+                },
+                "VmName": {
+                  "type": "string"
+                },
+                "CustomLocationId": {
+                  "type": "string"
+                },
+                "ImageId": {
+                  "type": "string"
+                },
+                "StoragePathId": {
+                  "type": "string"
+                },
+                "AdminUsername": {
+                  "type": "string"
+                },
+                "AdminPassword": {
+                  "type": "securestring"
+                },
+                "CPU": {
+                  "type": "int"
+                },
+                "Memory": {
+                  "type": "int"
+                },
+                "DiskSizeGB": {
+                  "type": "int"
+                }
+              },
+              "resources": [
+                {
+                  "type": "Microsoft.AzureStackHCI/virtualMachineInstances",
+                  "apiVersion": "2025-04-01-preview",
+                  "scope": "[[resourceId('Microsoft.HybridCompute/machines', parameters('VmName'))]",
+                  "name": "default",
+                  "extendedLocation": {
+                    "type": "CustomLocation",
+                    "name": "[[parameters('CustomLocationId')]"
+                  },
+                  "properties": {
+                    "osProfile": {
+                      "adminUsername": "[[parameters('AdminUsername')]",
+                      "adminPassword": "[[parameters('AdminPassword')]",
+                      "computerName": "[[parameters('VmName')]",
+                      "linuxConfiguration": {
+                        "provisionVMAgent": true,
+                        "provisionVMConfigAgent": true
+                      }
+                    },
+                    "hardwareProfile": {
+                      "vmSize": "Default",
+                      "processors": "[[parameters('CPU')]",
+                      "memoryMB": "[[parameters('Memory')]"
+                    },
+                    "securityProfile": {
+                      "uefiSettings": {
+                        "secureBootEnabled": false
+                      }
+                    },
+                    "storageProfile": {
+                      "[string('copy')]": [
+                        {
+                          "name": "dataDisks",
+                          "count": 1,
+                          "input": {
+                            "id": "[[resourceId('Microsoft.AzureStackHCI/virtualHardDisks', format('{0}-datadisk{1}', parameters('VmName'), copyIndex('dataDisks')))]"
+                          }
+                        }
+                      ],
+                      "imageReference": {
+                        "id": "[[parameters('ImageId')]"
+                      },
+                      "vmConfigStoragePathId": "[[parameters('StoragePathId')]"
+                    },
+                    "networkProfile": {
+                      "networkInterfaces": [
+                        {
+                          "id": "[[resourceId('Microsoft.AzureStackHCI/networkInterfaces', parameters('VmName'))]"
+                        }
+                      ]
+                    },
+                    "httpProxyConfig": {}
+                  }
+                }
+              ]
+            }
+          },
+          "dependsOn": [
+            "[[resourceId('Microsoft.HybridCompute/machines', variables('effectiveVmName'))]",
+            "dataDisks",
+            "[[resourceId('Microsoft.AzureStackHCI/galleryImages', parameters('ImageName'))]",
+            "[[resourceId('Microsoft.AzureStackHCI/networkInterfaces', variables('effectiveVmName'))]"
+          ]
+        }
+      ],
+      "outputs": {
+        "imageId": {
+          "type": "string",
+          "metadata": {
+            "description": "Resource ID of the gallery image used by the VM (created or existing)."
+          },
+          "value": "[[variables('effectiveImageId')]"
+        },
+        "logicalNetworkId": {
+          "type": "string",
+          "metadata": {
+            "description": "Resource ID of the created logical network."
+          },
+          "value": "[[resourceId('Microsoft.AzureStackHCI/logicalNetworks', parameters('LogicalNetworkName'))]"
+        },
+        "machineId": {
+          "type": "string",
+          "metadata": {
+            "description": "Resource ID of the Arc HybridCompute machine."
+          },
+          "value": "[[resourceId('Microsoft.HybridCompute/machines', variables('effectiveVmName'))]"
+        },
+        "resolvedCustomLocationId": {
+          "type": "string",
+          "metadata": {
+            "description": "Resolved custom location resource ID."
+          },
+          "value": "[[variables('effectiveCustomLocationId')]"
+        },
+        "resolvedGateway": {
+          "type": "string",
+          "metadata": {
+            "description": "Resolved default gateway."
+          },
+          "value": "[[if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway'))]"
+        },
+        "resolvedAddressPrefix": {
+          "type": "string",
+          "metadata": {
+            "description": "Resolved subnet CIDR (address prefix)."
+          },
+          "value": "[[if(not(empty(parameters('AddressPrefix'))), parameters('AddressPrefix'), if(empty(if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 24), format('{0}.{1}.{2}.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[2]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 16), format('{0}.{1}.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 8), format('{0}.0.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0]), '')))), '', format('{0}/{1}', if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 24), format('{0}.{1}.{2}.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[2]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 16), format('{0}.{1}.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0], split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[1]), if(equals(int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)), 8), format('{0}.0.0.0', split(if(empty(parameters('DefaultGateway')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].gateway, parameters('DefaultGateway')), '.')[0]), ''))), int(coalesce(tryGet(variables('maskToPrefix'), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].subnetMask), 0)))))]"
+        },
+        "resolvedDnsServers": {
+          "type": "array",
+          "metadata": {
+            "description": "Resolved DNS servers."
+          },
+          "value": "[[if(empty(parameters('DnsServers')), reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.infrastructureNetwork[0].dnsServers, parameters('DnsServers'))]"
+        },
+        "resolvedVmSwitchName": {
+          "type": "string",
+          "metadata": {
+            "description": "Resolved VM switch name."
+          },
+          "value": "[[if(not(empty(parameters('VmSwitchName'))), parameters('VmSwitchName'), format('ConvergedSwitch({0})', toLower(reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.hostNetwork.intents[0].name)))]"
+        },
+        "resolvedDomainFqdn": {
+          "type": "string",
+          "metadata": {
+            "description": "Resolved AD domain FQDN."
+          },
+          "value": "[[reference(resourceId('Microsoft.AzureStackHCI/clusters/deploymentSettings', split(format('{0}/default', parameters('clusterName')), '/')[0], split(format('{0}/default', parameters('clusterName')), '/')[1]), '2024-04-01').deploymentConfiguration.scaleUnits[0].deploymentData.domainFqdn]"
+        },
+        "resolvedVmName": {
+          "type": "string",
+          "metadata": {
+            "description": "Resolved VM name."
+          },
+          "value": "[[variables('effectiveVmName')]"
+        }
+      }
+    },
+    "createContext": "[empty(parameters('existingContextId'))]",
+    "contextIdParts": "[split(if(variables('createContext'), resourceId('Microsoft.Edge/contexts', variables('contextName')), parameters('existingContextId')), '/')]",
+    "existingContextSubscriptionId": "[variables('contextIdParts')[2]]",
+    "existingContextResourceGroup": "[variables('contextIdParts')[4]]",
+    "existingContextName": "[variables('contextIdParts')[8]]",
+    "effectiveContextId": "[if(variables('createContext'), resourceId('Microsoft.Edge/contexts', variables('contextName')), parameters('existingContextId'))]",
+    "ghesPostConfigSolutionTemplateVersionName": "1.0.0",
+    "ghesPostConfigSpecVersion": "1.0.0",
+    "LdapBindPasswordSecretName": "ghes-ldap-bind-password",
+    "LdapPort": "[if(equals(parameters('LdapMethod'), 'SSL'), '636', '389')]",
+    "LdapUid": "sAMAccountName",
+    "LdapMethod": "SSL",
+    "TlsCertificateSecretName": "ghes-tls-certificate",
+    "TlsPrivateKeySecretName": "ghes-tls-private-key",
+    "TlsCaSecretName": "ghes-tls-ca"
+  },
+  "resources": {
+    "ghesSolutionTemplate::solutionVersion": {
+      "@options": {
+        "onlyIfNotExists": []
+      },
+      "type": "Microsoft.Edge/solutionTemplates/versions",
+      "apiVersion": "2026-05-01-preview",
+      "name": "[format('{0}/{1}', variables('ghesSolutionTemplateName'), variables('ghesSolutionTemplateVersionName'))]",
+      "properties": {
+        "configurations": {
+          "configs": {
+            "clusterName": "[parameters('clusterName')]",
+            "ImageName": "[variables('VmImageName')]",
+            "CustomLocationId": "[variables('CustomLocationId')]",
+            "LocalSharePath": "[parameters('LocalSharePath')]",
+            "StoragePathId": "[parameters('StoragePathId')]",
+            "CreateImage": "[variables('CreateImage')]",
+            "ExistingImageResourceId": "[variables('ExistingImageResourceId')]",
+            "LogicalNetworkName": "[parameters('LogicalNetworkName')]",
+            "IpAllocationMethod": "[variables('IpAllocationMethod')]",
+            "AddressPrefix": "[variables('AddressPrefix')]",
+            "Vlan": "[variables('Vlan')]",
+            "Location": "[variables('Location')]",
+            "VmSwitchName": "[variables('VmSwitchName')]",
+            "StartIp": "[parameters('StartIp')]",
+            "EndIp": "[parameters('EndIp')]",
+            "DnsServers": "[variables('DnsServers')]",
+            "DefaultGateway": "[variables('DefaultGateway')]",
+            "VmName": "[parameters('VmName')]",
+            "VmNamePrefix": "[variables('VmNamePrefix')]",
+            "KeyVaultId": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('keyVaultSubscriptionId'), variables('keyVaultResourceGroupName')), 'Microsoft.KeyVault/vaults', variables('keyVaultName'))]",
+            "AdminUsername": "[parameters('AdminUsername')]",
+            "AdminPasswordKeyName": "[variables('AdminPasswordSecretName')]",
+            "CPU": "[parameters('CPU')]",
+            "Memory": "[parameters('Memory')]",
+            "DiskSizeGB": "[parameters('DiskSizeGB')]"
+          }
+        },
+        "specification": {
+          "components": [
+            {
+              "name": "ghesAll",
+              "type": "armtemplate",
+              "properties": {
+                "template": {
+                  "subscriptionId": "[subscription().subscriptionId]",
+                  "resourceGroupName": "[resourceGroup().name]",
+                  "name": "[variables('ghesSpecName')]",
+                  "version": "[variables('ghesSpecVersion')]"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "ghesSolutionTemplate",
+        "ghesTemplateSpec",
+        "ghesTemplateSpecVersion"
+      ]
+    },
+    "ghesPostConfigSolutionTemplate::solutionVersion": {
+      "@options": {
+        "onlyIfNotExists": []
+      },
+      "type": "Microsoft.Edge/solutionTemplates/versions",
+      "apiVersion": "2026-05-01-preview",
+      "name": "[format('{0}/{1}', variables('ghesPostConfigSolutionTemplateName'), variables('ghesPostConfigSolutionTemplateVersionName'))]",
+      "properties": {
+        "configurations": {
+          "configs": {
+            "Location": "[variables('Location')]",
+            "VmName": "[parameters('VmName')]",
+            "KeyVaultUri": "[reference('keyVault').vaultUri]",
+            "LicenseBase64Part1KeyName": "[variables('LicensePart1SecretName')]",
+            "LicenseBase64Part2KeyName": "[variables('LicensePart2SecretName')]",
+            "GithubHostName": "[if(not(empty(variables('GithubHostName'))), variables('GithubHostName'), format('{0}.{1}', variables('GithubHostLabel'), reference('clusterDeploymentSettings').deploymentConfiguration.scaleUnits[0].deploymentData.domainFqdn))]",
+            "SubdomainIsolation": "[variables('SubdomainIsolation')]",
+            "SignupEnabled": "[variables('SignupEnabled')]",
+            "PublicPages": "[variables('PublicPages')]",
+            "ManagePort": "[variables('ManagePort')]",
+            "ApplyTimeoutMinutes": "[variables('ApplyTimeoutMinutes')]",
+            "ReadyTimeoutMinutes": "[variables('ReadyTimeoutMinutes')]",
+            "SkipApply": "[variables('SkipApply')]",
+            "AsyncExecution": "[variables('AsyncExecution')]",
+            "RunCommandName": "[variables('RunCommandName')]",
+            "ManagementConsolePasswordSecretName": "[variables('ManagementConsolePasswordSecretName')]",
+            "LdapHost": "[parameters('DomainController')]",
+            "LdapPort": "[variables('LdapPort')]",
+            "LdapBaseDn": "[parameters('LdapBaseDomainName')]",
+            "LdapBindDn": "[parameters('GHESAdminUsername')]",
+            "LdapBindPasswordSecretName": "[if(empty(parameters('GHESAdminPassword')), '', variables('LdapBindPasswordSecretName'))]",
+            "LdapUserGroups": "[parameters('LdapUserGroups')]",
+            "LdapAdminGroup": "[parameters('LdapAdminGroup')]",
+            "LdapUid": "[variables('LdapUid')]",
+            "LdapMethod": "[parameters('LdapMethod')]",
+            "TlsCertificateSecretName": "[if(empty(parameters('TlsCertificateBase64')), '', variables('TlsCertificateSecretName'))]",
+            "TlsPrivateKeySecretName": "[if(empty(parameters('TlsPrivateKeyBase64')), '', variables('TlsPrivateKeySecretName'))]",
+            "TlsCaSecretName": "[if(empty(parameters('TlsCaBase64')), '', variables('TlsCaSecretName'))]",
+            "InstallTlsCa": "[and(or(not(empty(parameters('TlsCertificateBase64'))), not(empty(parameters('TlsPrivateKeyBase64')))), not(empty(parameters('TlsCaBase64'))))]",
+            "Verify": "[variables('Verify')]",
+            "VerifyStrict": "[variables('VerifyStrict')]",
+            "SshPublicKey": "[parameters('SshPublicKey')]",
+            "ConfigureLdap": "[or(not(empty(parameters('DomainController'))), not(empty(parameters('LdapBaseDomainName'))), not(empty(parameters('GHESAdminUsername'))), not(empty(parameters('GHESAdminPassword'))), not(empty(parameters('LdapUserGroups'))))]",
+            "ConfigureTls": "[or(not(empty(parameters('TlsCertificateBase64'))), not(empty(parameters('TlsPrivateKeyBase64'))))]"
+          }
+        },
+        "specification": {
+          "components": [
+            {
+              "name": "ghesPostConfig",
+              "type": "armtemplate",
+              "properties": {
+                "template": {
+                  "subscriptionId": "[subscription().subscriptionId]",
+                  "resourceGroupName": "[resourceGroup().name]",
+                  "name": "[variables('ghesPostConfigSpecName')]",
+                  "version": "[variables('ghesPostConfigSpecVersion')]"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "clusterDeploymentSettings",
+        "ghesPostConfigSolutionTemplate",
+        "ghesPostConfigTemplateSpec",
+        "ghesPostConfigTemplateSpecVersion",
+        "keyVault"
+      ]
+    },
+    "keyVault": {
+      "existing": true,
+      "type": "Microsoft.KeyVault/vaults",
+      "apiVersion": "2023-07-01",
+      "subscriptionId": "[variables('keyVaultSubscriptionId')]",
+      "resourceGroup": "[variables('keyVaultResourceGroupName')]",
+      "name": "[variables('keyVaultName')]"
+    },
+    "clusterDeploymentSettings": {
+      "existing": true,
+      "type": "Microsoft.AzureStackHCI/clusters/deploymentSettings",
+      "apiVersion": "2024-04-01",
+      "name": "[format('{0}/default', parameters('clusterName'))]"
+    },
+    "ghesTemplateSpec": {
+      "type": "Microsoft.Resources/templateSpecs",
+      "apiVersion": "2022-02-01",
+      "name": "[variables('ghesSpecName')]",
+      "location": "[variables('Location')]",
+      "properties": {
+        "displayName": "GitHub Enterprise Server infrastructure on Azure Local",
+        "description": "Stage 1 GHES infrastructure through Arc machine and VM instance creation."
+      }
+    },
+    "ghesTemplateSpecVersion": {
+      "type": "Microsoft.Resources/templateSpecs/versions",
+      "apiVersion": "2022-02-01",
+      "name": "[format('{0}/{1}', variables('ghesSpecName'), variables('ghesSpecVersion'))]",
+      "location": "[variables('Location')]",
+      "properties": {
+        "description": "Stage 1 GHES infrastructure through Arc machine and VM instance creation.",
+        "mainTemplate": "[variables('ghesTemplate')]"
+      },
+      "dependsOn": [
+        "ghesTemplateSpec"
+      ]
+    },
+    "ghesPostConfigTemplateSpec": {
+      "type": "Microsoft.Resources/templateSpecs",
+      "apiVersion": "2022-02-01",
+      "name": "[variables('ghesPostConfigSpecName')]",
+      "location": "[variables('Location')]",
+      "properties": {
+        "displayName": "GitHub Enterprise Server post-configuration on Azure Local",
+        "description": "Stage 2 private script delivery and Arc Run Command template."
+      }
+    },
+    "ghesPostConfigTemplateSpecVersion": {
+      "type": "Microsoft.Resources/templateSpecs/versions",
+      "apiVersion": "2022-02-01",
+      "name": "[format('{0}/{1}', variables('ghesPostConfigSpecName'), variables('ghesPostConfigSpecVersion'))]",
+      "location": "[variables('Location')]",
+      "properties": {
+        "description": "Stage 2 private script storage, upload, SAS, and Arc Run Command resources.",
+        "mainTemplate": "[variables('$fxv#0')]"
+      },
+      "dependsOn": [
+        "ghesPostConfigTemplateSpec"
+      ]
+    },
+    "newContext": {
+      "condition": "[variables('createContext')]",
+      "type": "Microsoft.Edge/contexts",
+      "apiVersion": "2026-03-01",
+      "name": "[variables('contextName')]",
+      "location": "[variables('Location')]",
+      "properties": {
+        "capabilities": [
+          {
+            "name": "[variables('infraCapabilityName')]",
+            "description": "Capability used by the GHES deployment.",
+            "state": "active"
+          }
+        ],
+        "hierarchies": [
+          {
+            "name": "[variables('contextHierarchyName')]",
+            "description": "Hierarchy used by the GHES cloud target."
+          }
+        ]
+      }
+    },
+    "existingContext": {
+      "condition": "[not(variables('createContext'))]",
+      "existing": true,
+      "type": "Microsoft.Edge/contexts",
+      "apiVersion": "2026-03-01",
+      "subscriptionId": "[variables('existingContextSubscriptionId')]",
+      "resourceGroup": "[variables('existingContextResourceGroup')]",
+      "name": "[variables('existingContextName')]"
+    },
+    "cloudTarget": {
+      "type": "Microsoft.Edge/targets",
+      "apiVersion": "2026-05-01-preview",
+      "name": "[variables('cloudTargetName')]",
+      "location": "[variables('Location')]",
+      "properties": {
+        "capabilities": [
+          "[variables('infraCapabilityName')]"
+        ],
+        "contextId": "[variables('effectiveContextId')]",
+        "description": "Cloud target for ARM template infrastructure deployment",
+        "displayName": "Cloud Infrastructure Target",
+        "hierarchyLevel": "[last(if(empty(if(variables('createContext'), createArray(), reference('existingContext').hierarchies)), createArray(createObject('name', variables('contextHierarchyName'), 'description', 'Hierarchy used by the GHES cloud target.')), if(variables('createContext'), createArray(), reference('existingContext').hierarchies))).name]"
+      },
+      "dependsOn": [
+        "existingContext",
+        "newContext",
+        "updateExistingContext"
+      ]
+    },
+    "capabilityPropagationDelay": {
+      "type": "Microsoft.Resources/deploymentScripts",
+      "apiVersion": "2023-08-01",
+      "name": "ghes-capability-delay",
+      "location": "[variables('Location')]",
+      "kind": "AzureCLI",
+      "properties": {
+        "azCliVersion": "2.89.1",
+        "scriptContent": "sleep 5",
+        "timeout": "PT5M",
+        "cleanupPreference": "Always",
+        "retentionInterval": "P1D",
+        "forceUpdateTag": "[deployment().name]"
+      },
+      "dependsOn": [
+        "cloudTarget"
+      ]
+    },
+    "ghesSolutionTemplate": {
+      "type": "Microsoft.Edge/solutionTemplates",
+      "apiVersion": "2026-03-01",
+      "name": "[variables('ghesSolutionTemplateName')]",
+      "location": "[variables('Location')]",
+      "properties": {
+        "description": "Stage 1 GHES infrastructure solution template.",
+        "capabilities": [
+          "[variables('infraCapabilityName')]"
+        ]
+      },
+      "dependsOn": [
+        "capabilityPropagationDelay"
+      ]
+    },
+    "ghesDeployment": {
+      "type": "Microsoft.Edge/solutionDeployments",
+      "apiVersion": "2026-05-01-preview",
+      "name": "ghesDeployment",
+      "location": "[variables('Location')]",
+      "properties": {
+        "solutionTemplateProperties": {
+          "name": "[variables('ghesSolutionTemplateName')]",
+          "version": "[variables('ghesSolutionTemplateVersionName')]"
+        },
+        "targetProperties": {
+          "targetIds": [
+            "[resourceId('Microsoft.Edge/targets', variables('cloudTargetName'))]"
+          ]
+        }
+      },
+      "dependsOn": [
+        "cloudTarget",
+        "ghesSolutionTemplate::solutionVersion",
+        "keyVaultSecrets"
+      ]
+    },
+    "ghesPostConfigSolutionTemplate": {
+      "type": "Microsoft.Edge/solutionTemplates",
+      "apiVersion": "2026-03-01",
+      "name": "[variables('ghesPostConfigSolutionTemplateName')]",
+      "location": "[variables('Location')]",
+      "properties": {
+        "description": "Stage 2 GHES private script delivery and post-configuration solution template.",
+        "capabilities": [
+          "[variables('infraCapabilityName')]"
+        ]
+      },
+      "dependsOn": [
+        "capabilityPropagationDelay"
+      ]
+    },
+    "ghesPostConfigDeployment": {
+      "type": "Microsoft.Edge/solutionDeployments",
+      "apiVersion": "2026-05-01-preview",
+      "name": "ghes-postconfig-deploy",
+      "location": "[variables('Location')]",
+      "properties": {
+        "solutionTemplateProperties": {
+          "name": "[variables('ghesPostConfigSolutionTemplateName')]",
+          "version": "[variables('ghesPostConfigSolutionTemplateVersionName')]"
+        },
+        "targetProperties": {
+          "targetIds": [
+            "[resourceId('Microsoft.Edge/targets', variables('cloudTargetName'))]"
+          ]
+        }
+      },
+      "dependsOn": [
+        "cloudTarget",
+        "deferredKeyVaultRbac",
+        "ghesPostConfigSolutionTemplate::solutionVersion"
+      ]
+    },
+    "keyVaultSecrets": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "ghes-secrets",
+      "subscriptionId": "[variables('keyVaultSubscriptionId')]",
+      "resourceGroup": "[variables('keyVaultResourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "adminPassword": {
+            "value": "[parameters('AdminPassword')]"
+          },
+          "managementConsolePassword": {
+            "value": "[parameters('GithubManagementConsolePassword')]"
+          },
+          "licenseBase64": {
+            "value": "[parameters('LicenseBase64')]"
+          },
+          "adminPasswordSecretName": {
+            "value": "[variables('AdminPasswordSecretName')]"
+          },
+          "managementConsolePasswordSecretName": {
+            "value": "[variables('ManagementConsolePasswordSecretName')]"
+          },
+          "licensePart1SecretName": {
+            "value": "[variables('LicensePart1SecretName')]"
+          },
+          "licensePart2SecretName": {
+            "value": "[variables('LicensePart2SecretName')]"
+          },
+          "keyVaultName": {
+            "value": "[variables('keyVaultName')]"
+          },
+          "ldapBindPassword": {
+            "value": "[parameters('GHESAdminPassword')]"
+          },
+          "tlsCertificateBase64": {
+            "value": "[parameters('TlsCertificateBase64')]"
+          },
+          "tlsPrivateKeyBase64": {
+            "value": "[parameters('TlsPrivateKeyBase64')]"
+          },
+          "tlsCaBase64": {
+            "value": "[parameters('TlsCaBase64')]"
+          },
+          "ldapBindPasswordSecretName": {
+            "value": "[variables('LdapBindPasswordSecretName')]"
+          },
+          "tlsCertificateSecretName": {
+            "value": "[variables('TlsCertificateSecretName')]"
+          },
+          "tlsPrivateKeySecretName": {
+            "value": "[variables('TlsPrivateKeySecretName')]"
+          },
+          "tlsCaSecretName": {
+            "value": "[variables('TlsCaSecretName')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "6177309973859106598"
+            }
+          },
+          "parameters": {
+            "adminPassword": {
+              "type": "securestring"
+            },
+            "managementConsolePassword": {
+              "type": "securestring"
+            },
+            "licenseBase64": {
+              "type": "securestring"
+            },
+            "adminPasswordSecretName": {
+              "type": "string"
+            },
+            "managementConsolePasswordSecretName": {
+              "type": "string"
+            },
+            "licensePart1SecretName": {
+              "type": "string"
+            },
+            "licensePart2SecretName": {
+              "type": "string"
+            },
+            "keyVaultName": {
+              "type": "string"
+            },
+            "ldapBindPassword": {
+              "type": "securestring",
+              "maxLength": 4096,
+              "defaultValue": ""
+            },
+            "tlsCertificateBase64": {
+              "type": "securestring",
+              "maxLength": 24000,
+              "defaultValue": ""
+            },
+            "tlsPrivateKeyBase64": {
+              "type": "securestring",
+              "maxLength": 24000,
+              "defaultValue": ""
+            },
+            "tlsCaBase64": {
+              "type": "securestring",
+              "defaultValue": "",
+              "maxLength": 24000
+            },
+            "ldapBindPasswordSecretName": {
+              "type": "string"
+            },
+            "tlsCertificateSecretName": {
+              "type": "string"
+            },
+            "tlsPrivateKeySecretName": {
+              "type": "string"
+            },
+            "tlsCaSecretName": {
+              "type": "string"
+            }
+          },
+          "variables": {
+            "licenseLength": "[length(parameters('licenseBase64'))]",
+            "licenseHalf": "[div(variables('licenseLength'), 2)]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}/{1}', parameters('keyVaultName'), parameters('adminPasswordSecretName'))]",
+              "properties": {
+                "value": "[parameters('adminPassword')]",
+                "contentType": "GHES VM administrator password"
+              }
+            },
+            {
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}/{1}', parameters('keyVaultName'), parameters('managementConsolePasswordSecretName'))]",
+              "properties": {
+                "value": "[parameters('managementConsolePassword')]",
+                "contentType": "GHES management-console password"
+              }
+            },
+            {
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}/{1}', parameters('keyVaultName'), parameters('licensePart1SecretName'))]",
+              "properties": {
+                "value": "[substring(parameters('licenseBase64'), 0, variables('licenseHalf'))]",
+                "contentType": "GHES license base64 (part 1 of 2)"
+              }
+            },
+            {
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}/{1}', parameters('keyVaultName'), parameters('licensePart2SecretName'))]",
+              "properties": {
+                "value": "[substring(parameters('licenseBase64'), variables('licenseHalf'), sub(variables('licenseLength'), variables('licenseHalf')))]",
+                "contentType": "GHES license base64 (part 2 of 2)"
+              }
+            },
+            {
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}/{1}', parameters('keyVaultName'), parameters('ldapBindPasswordSecretName'))]",
+              "properties": {
+                "value": "[parameters('ldapBindPassword')]",
+                "contentType": "GHES LDAP bind password"
+              },
+              "condition": "[not(empty(parameters('ldapBindPassword')))]"
+            },
+            {
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}/{1}', parameters('keyVaultName'), parameters('tlsCertificateSecretName'))]",
+              "properties": {
+                "value": "[parameters('tlsCertificateBase64')]",
+                "contentType": "GHES TLS certificate base64"
+              },
+              "condition": "[not(empty(parameters('tlsCertificateBase64')))]"
+            },
+            {
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}/{1}', parameters('keyVaultName'), parameters('tlsPrivateKeySecretName'))]",
+              "properties": {
+                "value": "[parameters('tlsPrivateKeyBase64')]",
+                "contentType": "GHES TLS private key base64"
+              },
+              "condition": "[not(empty(parameters('tlsPrivateKeyBase64')))]"
+            },
+            {
+              "condition": "[not(empty(parameters('tlsCaBase64')))]",
+              "type": "Microsoft.KeyVault/vaults/secrets",
+              "apiVersion": "2023-07-01",
+              "name": "[format('{0}/{1}', parameters('keyVaultName'), parameters('tlsCaSecretName'))]",
+              "properties": {
+                "value": "[parameters('tlsCaBase64')]",
+                "contentType": "GHES TLS CA certificate base64"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "updateExistingContext": {
+      "condition": "[not(variables('createContext'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('updateExistingContext-{0}', uniqueString('updateExistingContext', deployment().name))]",
+      "subscriptionId": "[variables('existingContextSubscriptionId')]",
+      "resourceGroup": "[variables('existingContextResourceGroup')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "contextName": {
+            "value": "[variables('existingContextName')]"
+          },
+          "location": "[if(variables('createContext'), createObject('value', variables('Location')), createObject('value', reference('existingContext', '2026-03-01', 'full').location))]",
+          "tags": "[if(variables('createContext'), createObject('value', createObject()), createObject('value', coalesce(reference('existingContext', '2026-03-01', 'full').tags, createObject())))]",
+          "capabilities": "[if(contains(map(if(variables('createContext'), createArray(), reference('existingContext').capabilities), lambda('capability', lambdaVariables('capability').name)), variables('infraCapabilityName')), if(variables('createContext'), createObject('value', createArray()), createObject('value', reference('existingContext').capabilities)), createObject('value', concat(if(variables('createContext'), createArray(), reference('existingContext').capabilities), createArray(createObject('name', variables('infraCapabilityName'), 'description', 'Capability used by the GHES deployment.', 'state', 'active')))))]",
+          "hierarchies": "[if(empty(if(variables('createContext'), createArray(), reference('existingContext').hierarchies)), createObject('value', createArray(createObject('name', variables('contextHierarchyName'), 'description', 'Hierarchy used by the GHES cloud target.'))), if(variables('createContext'), createObject('value', createArray()), createObject('value', reference('existingContext').hierarchies)))]"
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "2554515062378064850"
+            }
+          },
+          "parameters": {
+            "contextName": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "object"
+            },
+            "capabilities": {
+              "type": "array"
+            },
+            "hierarchies": {
+              "type": "array"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Edge/contexts",
+              "apiVersion": "2026-03-01",
+              "name": "[parameters('contextName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "capabilities": "[parameters('capabilities')]",
+                "hierarchies": "[parameters('hierarchies')]"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "existingContext"
+      ]
+    },
+    "deferredKeyVaultRbac": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "ghes-deferred-key-vault-rbac",
+      "subscriptionId": "[variables('keyVaultSubscriptionId')]",
+      "resourceGroup": "[variables('keyVaultResourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "keyVaultName": {
+            "value": "[variables('keyVaultName')]"
+          },
+          "machineName": {
+            "value": "[parameters('VmName')]"
+          },
+          "machineSubscriptionId": {
+            "value": "[subscription().subscriptionId]"
+          },
+          "machineResourceGroupName": {
+            "value": "[resourceGroup().name]"
+          },
+          "roleDefinitionId": {
+            "value": "[variables('keyVaultSecretsUserRoleDefinitionId')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.48.1.52935",
+              "templateHash": "11645292692552584090"
+            }
+          },
+          "parameters": {
+            "keyVaultName": {
+              "type": "string"
+            },
+            "machineName": {
+              "type": "string"
+            },
+            "machineSubscriptionId": {
+              "type": "string"
+            },
+            "machineResourceGroupName": {
+              "type": "string"
+            },
+            "roleDefinitionId": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
+              "name": "[guid(resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName')), extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('machineSubscriptionId'), parameters('machineResourceGroupName')), 'Microsoft.HybridCompute/machines', parameters('machineName')), parameters('roleDefinitionId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('roleDefinitionId'))]",
+                "principalId": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', parameters('machineSubscriptionId'), parameters('machineResourceGroupName')), 'Microsoft.HybridCompute/machines', parameters('machineName')), '2023-06-20-preview', 'full').identity.principalId]",
+                "principalType": "ServicePrincipal"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "ghesDeployment"
+      ]
+    }
+  },
+  "outputs": {
+    "keyVaultResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the Key Vault containing the GHES passwords."
+      },
+      "value": "[variables('canonicalKeyVaultResourceId')]"
+    },
+    "keyVaultUri": {
+      "type": "string",
+      "metadata": {
+        "description": "URI of the Key Vault containing the GHES passwords."
+      },
+      "value": "[reference('keyVault').vaultUri]"
+    },
+    "infrastructureTemplateSpecVersionId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the stage 1 infrastructure Template Spec version."
+      },
+      "value": "[resourceId('Microsoft.Resources/templateSpecs/versions', variables('ghesSpecName'), variables('ghesSpecVersion'))]"
+    },
+    "postConfigTemplateSpecVersionId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the stage 2 post-configuration Template Spec version."
+      },
+      "value": "[resourceId('Microsoft.Resources/templateSpecs/versions', variables('ghesPostConfigSpecName'), variables('ghesSpecVersion'))]"
+    },
+    "infrastructureSolutionDeploymentId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the stage 1 infrastructure Solution Deployment."
+      },
+      "value": "[resourceId('Microsoft.Edge/solutionDeployments', 'ghesDeployment')]"
+    },
+    "postConfigSolutionDeploymentId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the stage 2 post-configuration Solution Deployment."
+      },
+      "value": "[resourceId('Microsoft.Edge/solutionDeployments', 'ghes-postconfig-deploy')]"
+    },
+    "runCommandResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the embedded-template post-configuration Run Command."
+      },
+      "value": "[resourceId('Microsoft.HybridCompute/machines/runCommands', parameters('VmName'), variables('RunCommandName'))]"
+    },
+    "contextResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the Microsoft.Edge context used by the cloud target."
+      },
+      "value": "[variables('effectiveContextId')]"
+    }
+  }
+}

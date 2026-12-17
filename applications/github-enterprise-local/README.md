@@ -98,7 +98,7 @@ $env:GHES_MGMT_CONSOLE_PASSWORD = "<strong-mgmt-console-password>"
 `main.bicep` references a template spec by name/version/resource group. Publish
 `ghes.bicep` **once** as that template spec. The name, version and resource group must match
 the `ghesSpecName`, `ghesSpecVersion`, `subscriptionId` and `resourceGroupName` parameters you
-use in Step 4.
+set in Step 3.
 
 ```powershell
 az ts create `
@@ -125,10 +125,40 @@ At minimum, review these (see the full reference in [Section 5](#5-parameter-ref
 - `StartIp` / `EndIp` — the workload IP pool (also the VM's static IP = `StartIp`).
 - `KeyVaultName` — a globally unique Key Vault name (3–24 chars).
 
-### Step 4 — Deploy
+### Step 4 — Prepare DNS, Active Directory, TLS, and SSH
 
-Deploy `main.bicep` into a resource group of your choice (this is the RG that will hold the
-Workload Orchestration Cloud Target / Solution Template / Solution Deployment resources):
+From the folder containing this README, open the `Setup` folder (`Set-Location .\Setup`) and
+edit `config_template.json`:
+
+- Set `GitHub.HostName` to the intended appliance hostname (for example, `github.contoso.com`).
+  It must match the resolved `GithubHostName` in the Bicep deployment; set that parameter
+  explicitly in `main.params.bicepparam` if the default would differ.
+- Set `Resources.LogicalNetwork.StartingIpAddress` to the appliance IP address (for example,
+  `10.0.0.50`). Use the same value as `StartIp` in `main.params.bicepparam`.
+
+Run all of these commands in the **same PowerShell session**, from the `Setup` folder.
+They save the resolved settings back to `config_template.json` and prepare the prerequisites
+without deploying or configuring the appliance.
+
+```powershell
+Import-Module .\Modules\Configuration\Configuration.psm1
+Import-Module .\Modules\GitHubProvisioning\GitHubServerPrerequisites.psm1
+
+$config = Read-GHESConfiguration -PathToConfiguration .\config_template.json `
+    -SkipDeployment -SkipApplianceConfiguration
+Out-GHESConfiguration -Configuration $config -OutFilePath .\config_template.json
+
+$admin = Get-Credential -Message 'Enter the GitHub administrator AD account credentials.'
+Initialize-GitHubEnterpriseLocalPrerequisites `
+    -Configuration $config `
+    -GHESAdminCredential $admin
+```
+
+### Step 5 — Deploy
+
+Return to the folder containing this README (`Set-Location ..`). Deploy `main.bicep` into
+a resource group of your choice (this is the RG that will hold the Workload Orchestration
+Cloud Target / Solution Template / Solution Deployment resources):
 
 ```powershell
 az deployment group create `
@@ -141,7 +171,7 @@ The deployment **waits** for the on-box configuration to complete by default
 (`AsyncExecution = false`). Depending on `ApplyTimeoutMinutes` and `ReadyTimeoutMinutes` this can
 take a while (the run command timeout is `ReadyTimeoutMinutes + ApplyTimeoutMinutes + 30` minutes).
 
-### Step 5 — Verify
+### Step 6 — Verify
 
 Check the deployment succeeded:
 
@@ -266,8 +296,8 @@ After the VM is created, an Azure Arc **Run Command** executes `post-config.sh` 
 3. Runs `ghe-config-apply` on-box (unless `SkipApply=true`).
 4. Performs an on-box self-verify (`curl localhost`) after the apply.
 
-**Kept manual by design (not done by this deployment):** Active Directory objects, DNS records,
-and LDAP auth-mode wiring. Configure those out-of-band before/after this runs.
+**Outside the Bicep deployment:** Step 4 prepares Active Directory objects, DNS records, and
+TLS and SSH material. Configuring LDAP authentication on the appliance remains manual.
 
 ---
 
